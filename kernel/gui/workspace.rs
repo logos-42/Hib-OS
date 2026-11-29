@@ -168,8 +168,9 @@ fn page_lines(kind: PageKind) -> Vec<String> {
         }
         PageKind::Settings => vec![
             "Appearance: minimal, dark.".to_string(),
-            "Dock: always visible (auto-hide optional).".to_string(),
-            "More settings coming soon.".to_string(),
+            "Dock: launchpad + apps, always visible (auto-hide optional).".to_string(),
+            "Top bar: search, bluetooth, volume, network, clock.".to_string(),
+            "Trash sits in the bottom-right corner of the desktop.".to_string(),
         ],
         PageKind::Help => vec![
             "Click a Dock icon to open a full-screen page.".to_string(),
@@ -180,7 +181,151 @@ fn page_lines(kind: PageKind) -> Vec<String> {
             "Advanced tools live here, not on the main screen.".to_string(),
             "Press Cmd+K for the command palette.".to_string(),
         ],
+        PageKind::Calendar => calendar_lines(),
+        PageKind::Notes => {
+            let notes = super::desktop_shell::notes_store::list();
+            let mut lines = vec![format!("NOTES  {}", notes.len()), String::new()];
+            if notes.is_empty() {
+                lines.push("No notes yet.".to_string());
+                lines.push("Open the NOTES app (Cmd+K, type notes) and press Enter;".to_string());
+                lines.push("every line you enter shows up here.".to_string());
+            } else {
+                for (i, note) in notes.iter().rev().take(12).enumerate() {
+                    lines.push(format!("{:>2}. {}", i + 1, note));
+                }
+                if notes.len() > 12 {
+                    lines.push(format!("... {} older notes", notes.len() - 12));
+                }
+            }
+            lines
+        }
+        PageKind::Books => {
+            let mut books: Vec<String> = Vec::new();
+            if let Ok(rd) = std::fs::read_dir("docs") {
+                for entry in rd.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|s| s.to_str()) == Some("md") {
+                        if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                            books.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            books.sort();
+            let mut lines = vec![format!("LIBRARY  docs/  {} volumes", books.len()), String::new()];
+            if books.is_empty() {
+                lines.push("No books found.".to_string());
+                lines.push("Add markdown files under docs/ to grow the library.".to_string());
+            } else {
+                for (i, name) in books.iter().take(12).enumerate() {
+                    lines.push(format!("{:>2}  {}", i + 1, name));
+                }
+                if books.len() > 12 {
+                    lines.push(format!("... {} more volumes", books.len() - 12));
+                }
+            }
+            lines
+        }
+        PageKind::Trash => {
+            let items = super::desktop_shell::trash::list();
+            let mut lines = vec![format!("TRASH  {}", items.len()), String::new()];
+            if items.is_empty() {
+                lines.push("Trash is empty.".to_string());
+                lines.push("Deleted files will appear here.".to_string());
+            } else {
+                for (i, name) in items.iter().rev().take(12).enumerate() {
+                    lines.push(format!("{:>2}. {}", i + 1, name));
+                }
+                if items.len() > 12 {
+                    lines.push(format!("... {} more items", items.len() - 12));
+                }
+            }
+            lines
+        }
     }
+}
+
+/// 把 Unix 天数换算成公历年月日（Howard Hinnant 的 civil_from_days）。
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year as i32, m as u32, d as u32)
+}
+
+const MONTHS: [&str; 12] = [
+    "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
+    "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+];
+
+/// 今天的 (年, 月, 日, 星期几)；星期 0 = 周日。
+fn today() -> (i32, u32, u32, u32) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 是周四
+    (y, m, d, weekday)
+}
+
+fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        _ => 30,
+    }
+}
+
+/// 日历页面：真实系统日期 + 当月网格（`*` 标记今天）。
+fn calendar_lines() -> Vec<String> {
+    let (y, m, d, _) = today();
+    let first = (d - 1) as i64;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|v| v.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let first_weekday = ((days - first + 4).rem_euclid(7)) as u32;
+
+    let mut lines = vec![
+        format!("{} {}", MONTHS[(m - 1) as usize], y),
+        format!("TODAY  {:04}-{:02}-{:02}", y, m, d),
+        String::new(),
+        " SU MO TU WE TH FR SA".to_string(),
+    ];
+
+    let mut row = " ".repeat(3 * first_weekday as usize);
+    let mut col = first_weekday;
+    for day in 1..=days_in_month(y, m) {
+        if day == d {
+            row.push_str(&format!("{:>2}*", day));
+        } else {
+            row.push_str(&format!("{:>2} ", day));
+        }
+        col += 1;
+        if col == 7 {
+            lines.push(row.clone());
+            row.clear();
+            col = 0;
+        }
+    }
+    if !row.trim().is_empty() {
+        lines.push(row);
+    }
+    lines.push(String::new());
+    lines.push("* = today".to_string());
+    lines
 }
 
 impl Default for WorkspaceManager {
@@ -239,10 +384,22 @@ mod tests {
             PageKind::Settings,
             PageKind::Help,
             PageKind::Advanced,
+            PageKind::Calendar,
+            PageKind::Notes,
+            PageKind::Books,
+            PageKind::Trash,
         ] {
             let lines = page_lines(kind);
             assert!(!lines.is_empty(), "{:?} 应有内容", kind);
         }
+    }
+
+    #[test]
+    fn calendar_marks_today_and_month() {
+        let lines = calendar_lines();
+        assert!(lines.iter().any(|l| l.starts_with("TODAY")));
+        assert!(lines.iter().any(|l| l.contains('*')), "今天应有 * 标记");
+        assert!(lines.len() > 6, "应包含当月网格");
     }
 
     #[test]

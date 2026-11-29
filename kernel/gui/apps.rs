@@ -239,6 +239,8 @@ impl AppState {
                 }
             }
             AppKind::Notes => {
+                // 与桌面「备忘录」页面共用同一份真实存储。
+                super::desktop_shell::notes_store::add(&line);
                 self.lines.push(line);
                 None
             }

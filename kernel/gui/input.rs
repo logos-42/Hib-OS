@@ -370,6 +370,96 @@ fn dispatch_overlay(ev: &Event) -> Option<Vec<Effect>> {
 
 /// 意图优先分发：只处理明确的工作区级意图，返回 `Some` 表示事件已被消费。
 fn dispatch_intent_first(comp: &mut Compositor, ev: &Event) -> Option<Vec<Effect>> {
+    use super::desktop_shell;
+
+    // 0) 顶栏永远在最上层：先处理品牌标志与右侧控件。
+    if let Event::MouseDown { x, y, button: MouseButton::Left } = ev {
+        if let Some(action) = desktop_shell::topbar::hit(*x, *y, comp.width()) {
+            use desktop_shell::topbar::TopAction;
+            desktop_shell::launchpad::close();
+            match action {
+                TopAction::Brand => {
+                    desktop_shell::status_menu::close();
+                    super::workspace::workspaces()
+                        .lock()
+                        .unwrap()
+                        .handle_intent(super::intent::Intent::ReturnDesktop);
+                }
+                TopAction::Search => {
+                    // 搜索按钮 = Spotlight：直接打开命令板。
+                    desktop_shell::status_menu::close();
+                    if let Ok(mut p) = super::command_palette::palette().lock() {
+                        p.open();
+                    }
+                }
+                TopAction::Bluetooth => {
+                    desktop_shell::status_menu::toggle(desktop_shell::status_menu::Popup::Bluetooth)
+                }
+                TopAction::Volume => {
+                    desktop_shell::status_menu::toggle(desktop_shell::status_menu::Popup::Volume)
+                }
+                TopAction::Wifi => {
+                    desktop_shell::status_menu::close();
+                    super::workspace::workspaces()
+                        .lock()
+                        .unwrap()
+                        .handle_intent(super::intent::Intent::OpenPage(
+                            super::intent::PageKind::Observation,
+                        ));
+                }
+            }
+            return Some(vec![Effect::Redraw]);
+        }
+    }
+
+    // 1) 启动台打开时，点击磁贴打开应用，点击空白关闭。
+    if desktop_shell::launchpad::is_open() {
+        match ev {
+            Event::KeyDown(Key::Escape) => {
+                desktop_shell::launchpad::close();
+                return Some(vec![Effect::Redraw]);
+            }
+            Event::MouseDown { x, y, button: MouseButton::Left } => {
+                use desktop_shell::launchpad::{Hit, Tile};
+                match desktop_shell::launchpad::hit(*x, *y, comp.width(), comp.height()) {
+                    Some(Hit::Tile(Tile::Page(page))) => {
+                        desktop_shell::launchpad::close();
+                        super::workspace::workspaces()
+                            .lock()
+                            .unwrap()
+                            .handle_intent(super::intent::Intent::OpenPage(page));
+                    }
+                    Some(Hit::Tile(Tile::Search)) => {
+                        desktop_shell::launchpad::close();
+                        if let Ok(mut p) = super::command_palette::palette().lock() {
+                            p.open();
+                        }
+                    }
+                    Some(Hit::Outside) | None => desktop_shell::launchpad::close(),
+                }
+                return Some(vec![Effect::Redraw]);
+            }
+            _ => {}
+        }
+    }
+
+    // 2) 音量 / 蓝牙面板打开时，优先消费点击与 Esc。
+    if desktop_shell::status_menu::is_open() {
+        match ev {
+            Event::KeyDown(Key::Escape) => {
+                desktop_shell::status_menu::close();
+                return Some(vec![Effect::Redraw]);
+            }
+            Event::MouseDown { x, y, button: MouseButton::Left } => {
+                if let Some(hit) = desktop_shell::status_menu::hit(*x, *y, comp.width()) {
+                    desktop_shell::status_menu::apply(hit);
+                    return Some(vec![Effect::Redraw]);
+                }
+            }
+            _ => {}
+        }
+    }
+
     let key_name = match ev {
         Event::KeyDown(Key::Escape) => Some("Escape"),
         Event::KeyDown(Key::Tab) => None,
@@ -400,20 +490,45 @@ fn dispatch_intent_first(comp: &mut Compositor, ev: &Event) -> Option<Vec<Effect
         }
     }
     if let Event::MouseDown { x, y, button: MouseButton::Left } = ev {
-        // 顶栏左图标（x<24 且 y<TOPBAR_H）点击 → 回桌面；顶栏其余区域不再打开命令板。
-        if *y < super::desktop_shell::TOPBAR_H && *x < 24 {
+        // 垃圾桶：固定在桌面最右下角，只在桌面可见时生效。
+        if desktop_shell::on_desktop()
+            && desktop_shell::trash::hit(*x, *y, comp.width(), comp.height())
+        {
             super::workspace::workspaces()
                 .lock()
                 .unwrap()
-                .handle_intent(super::intent::Intent::ReturnDesktop);
+                .handle_intent(super::intent::Intent::OpenPage(
+                    super::intent::PageKind::Trash,
+                ));
             return Some(vec![Effect::Redraw]);
         }
-        // Dock 图标命中 → 打开对应全屏工作区页面；优先于旧任务栏命中。
-        if let Some(page) = super::desktop_shell::dock::hit_page(*x, *y, comp.width(), comp.height()) {
-            super::workspace::workspaces()
-                .lock()
-                .unwrap()
-                .handle_intent(super::intent::Intent::OpenPage(page));
+        // 桌面图标：日历 / 备忘录 / 图书 / 设置等入口。
+        if desktop_shell::on_desktop() {
+            if let Some(page) = desktop_shell::desktop_grid::hit(*x, *y, comp.width(), comp.height()) {
+                super::workspace::workspaces()
+                    .lock()
+                    .unwrap()
+                    .handle_intent(super::intent::Intent::OpenPage(page));
+                return Some(vec![Effect::Redraw]);
+            }
+        }
+        // Dock 图标命中 → 打开启动台或对应全屏工作区页面。
+        if let Some(hit) = desktop_shell::dock::hit(*x, *y, comp.width(), comp.height()) {
+            desktop_shell::status_menu::close();
+            match hit {
+                desktop_shell::dock::DockHit::Launchpad => desktop_shell::launchpad::toggle(),
+                desktop_shell::dock::DockHit::Page(page) => {
+                    desktop_shell::launchpad::close();
+                    super::workspace::workspaces()
+                        .lock()
+                        .unwrap()
+                        .handle_intent(super::intent::Intent::OpenPage(page));
+                }
+            }
+            return Some(vec![Effect::Redraw]);
+        }
+        // 点在桌面空白处：关闭所有弹出层。
+        if desktop_shell::close_popups() {
             return Some(vec![Effect::Redraw]);
         }
     }

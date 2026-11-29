@@ -1,11 +1,17 @@
-//! 桌面外壳 —— 极简顶栏、网格桌面、三态 Dock。
+//! 桌面外壳 —— 极简顶栏、网格桌面、浮动 Dock、启动台、垃圾桶。
 //!
-//! 外壳是一等语义层：顶栏只有左侧一个图标和右侧状态；桌面只是入口；
-//! Dock 图标分常驻 / 条件显示 / 隐藏三类。风格为极简现代，不是像素放大风。
+//! 外壳是一等语义层：顶栏左侧是系统标志、右侧是搜索 / 蓝牙 / 音量 / 联网 /
+//! 时钟；桌面只是入口；Dock 图标分常驻 / 条件显示 / 隐藏三类；垃圾桶固定在
+//! 最右下角；启动台是覆盖在桌面之上的应用索引。风格为极简现代，不是像素放大风。
 
 pub mod desktop_grid;
 pub mod dock;
+pub mod glyphs;
+pub mod launchpad;
+pub mod notes_store;
+pub mod status_menu;
 pub mod topbar;
+pub mod trash;
 
 use std::sync::{Mutex, OnceLock};
 
@@ -22,9 +28,71 @@ pub fn dock_state() -> &'static Mutex<dock::Dock> {
     DOCK.get_or_init(|| Mutex::new(dock::Dock::new()))
 }
 
+/// 是否停在桌面（没有全屏页面、也没有打开启动台）。
+pub fn on_desktop() -> bool {
+    let page_open = super::workspace::workspaces()
+        .lock()
+        .map(|w| w.current.is_some())
+        .unwrap_or(false);
+    !page_open && !launchpad::is_open()
+}
+
 /// 合成外壳到帧缓冲的最上层。
+///
+/// 层级（从下到上）：桌面图标 / 垃圾桶 → Dock → 启动台 → 状态面板 → 顶栏。
+/// 全屏页面打开时不画桌面图标与垃圾桶，避免压在页面内容上。
 pub fn draw_shell(frame: &mut Surface, windows: &[Window], focused: Option<u64>) {
-    topbar::draw(frame);
-    desktop_grid::draw(frame);
+    if on_desktop() {
+        desktop_grid::draw(frame);
+        trash::draw(frame);
+    }
     dock::draw(frame, windows, focused);
+    launchpad::draw(frame);
+    status_menu::draw(frame);
+    topbar::draw(frame);
+}
+
+/// 关闭所有弹出层（点击桌面空白处时调用）。
+pub fn close_popups() -> bool {
+    let mut closed = false;
+    if launchpad::is_open() {
+        launchpad::close();
+        closed = true;
+    }
+    if status_menu::is_open() {
+        status_menu::close();
+        closed = true;
+    }
+    closed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_draws_topbar_and_dock() {
+        let mut s = Surface::filled(960, 600, 0xFF000000);
+        draw_shell(&mut s, &[], None);
+        // 顶栏底色。
+        assert_eq!(s.get(0, 0), Some(0xFF161922));
+        // Dock 面板在底边上方留白处。
+        let d = dock::Dock::new();
+        let p = dock::panel_rect(960, 600, &d);
+        // 面板是半透明圆角底，最终像素会与壁纸混合；只要不再是最初的黑色即可。
+        assert_ne!(s.get(p.x + 4, p.y + 28), Some(0xFF000000));
+        // 右下角垃圾桶可见。
+        let t = trash::rect(960, 600);
+        assert_ne!(s.get(t.x + 14, t.y + 24), Some(0xFF000000));
+    }
+
+    #[test]
+    fn launchpad_covers_desktop_icons() {
+        launchpad::toggle();
+        let mut s = Surface::filled(960, 600, 0xFF000000);
+        draw_shell(&mut s, &[], None);
+        // 启动台遮罩把桌面压暗。
+        assert_ne!(s.get(4, 300), Some(0xFF000000));
+        launchpad::close();
+    }
 }

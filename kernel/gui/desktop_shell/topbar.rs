@@ -1,8 +1,9 @@
-//! 极简顶栏：左侧一个系统图标（返回桌面），右侧 token 速率 / 联网 / 时钟 / 通知。
+//! 极简顶栏：左侧系统标志，右侧搜索 / 蓝牙 / 音量 / 联网 / 时钟。
 //!
 //! 右侧状态全部来自真实数据源，不再硬编码：
-//! * 时钟 —— 本模块 `clock_hms()`
+//! * 时钟 —— 本模块 `clock_hms()` / `clock_hm()`
 //! * 联网 —— `drivers::net_driver::NetDriver::driver().any_link_up()`
+//! * 蓝牙 / 音量 —— `desktop_shell::status_menu` 的真实状态
 //! * 通知 —— `notification::unread_notifications()`
 //! * token 速率 —— 本模块计数器（由推理/生成路径写入）。
 
@@ -10,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use super::super::surface::Surface;
+use super::glyphs::Glyph;
 use super::TOPBAR_H;
 
 const BG: u32 = 0xFF161922;
@@ -17,6 +19,11 @@ const LINE: u32 = 0xFF32384A;
 const TEXT: u32 = 0xFFE8EAF2;
 const ACCENT: u32 = 0xFF8B9CF5;
 const OFFLINE: u32 = 0xFF7A7F92;
+
+/// 右侧图标边长与间距（draw / hit 共用，保证点击区域与视觉一致）。
+const ICON: i32 = 14;
+const GAP: i32 = 8;
+const CLOCK_W: i32 = 30;
 
 /// 累计生成的 token 数（真实计数，由推理路径调用 [`record_tokens`] 累加）。
 static TOKENS: AtomicU64 = AtomicU64::new(0);
@@ -40,48 +47,58 @@ fn link_up() -> bool {
     crate::drivers::net_driver::NetDriver::driver().lock().any_link_up()
 }
 
-/// 画状态图标：网络 / 输入法 / 音量 / 设置（12×12 几何图形，零字体依赖）。
-fn draw_status_icons(frame: &mut Surface, right: i32) {
-    let y = 4;
-    let x0 = right - 110;
-    let on = link_up();
-    let color = if on { ACCENT } else { OFFLINE };
+/// 右侧控件布局（从右向左排布）。
+#[derive(Clone, Copy, Debug)]
+struct RightLayout {
+    search: i32,
+    bluetooth: i32,
+    volume: i32,
+    wifi: i32,
+    clock: i32,
+}
 
-    // 1. 网络：三段递增信号条 + 圆点。
-    for (i, h) in [3, 5, 7].iter().enumerate() {
-        frame.fill_rect(x0 + i as i32 * 3, y + 9 - *h, 2, *h as u32, color);
+fn right_layout(frame_w: i32) -> RightLayout {
+    let right = frame_w - 10;
+    let clock = right - CLOCK_W;
+    let wifi = clock - GAP - ICON;
+    let volume = wifi - GAP - ICON;
+    let bluetooth = volume - GAP - ICON;
+    let search = bluetooth - GAP - ICON;
+    RightLayout { search, bluetooth, volume, wifi, clock }
+}
+
+/// 顶栏可点击的控件。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopAction {
+    /// 左侧标志：返回桌面。
+    Brand,
+    Search,
+    Bluetooth,
+    Volume,
+    Wifi,
+}
+
+/// 命中顶栏控件（y 必须落在顶栏内）。
+pub fn hit(x: i32, y: i32, frame_w: u32) -> Option<TopAction> {
+    if !(0..TOPBAR_H).contains(&y) {
+        return None;
     }
-    frame.fill_rect(x0 + 9, y + 8, 2, 2, color);
-
-    // 2. 输入法：读取真实 IME 状态（WASM 生成物注册后高亮）。
-    let ime_x = x0 + 18;
-    let ime_active = crate::ai_factory::list_manifests()
-        .iter()
-        .any(|m| m.kind == "ime");
-    let ime_color = if ime_active { ACCENT } else { TEXT };
-    frame.draw_rect(ime_x, y + 2, 8, 8, ime_color, 1);
-    if ime_active {
-        frame.fill_rect(ime_x + 2, y + 4, 4, 1, ime_color);
-        frame.fill_rect(ime_x + 2, y + 6, 4, 1, ime_color);
+    if x < 24 {
+        return Some(TopAction::Brand);
+    }
+    let l = right_layout(frame_w as i32);
+    let inside = |left: i32| x >= left - 2 && x < left + ICON + 2;
+    if inside(l.search) {
+        Some(TopAction::Search)
+    } else if inside(l.bluetooth) {
+        Some(TopAction::Bluetooth)
+    } else if inside(l.volume) {
+        Some(TopAction::Volume)
+    } else if inside(l.wifi) {
+        Some(TopAction::Wifi)
     } else {
-        frame.fill_rect(ime_x + 2, y + 6, 4, 1, ime_color);
+        None
     }
-
-    // 3. 音量：梯形喇叭 + 两道声波。
-    let vol_x = x0 + 34;
-    frame.fill_rect(vol_x, y + 5, 2, 3, TEXT);
-    frame.fill_rect(vol_x + 2, y + 4, 2, 5, TEXT);
-    frame.fill_rect(vol_x + 4, y + 3, 1, 7, TEXT);
-    frame.fill_rect(vol_x + 6, y + 5, 2, 1, TEXT);
-    frame.fill_rect(vol_x + 6, y + 7, 2, 1, TEXT);
-
-    // 4. 设置：齿轮（圆环 + 四个齿）。
-    let set_x = x0 + 50;
-    frame.draw_rect(set_x + 1, y + 3, 6, 6, TEXT, 1);
-    frame.fill_rect(set_x + 3, y + 1, 2, 2, TEXT);
-    frame.fill_rect(set_x + 3, y + 9, 2, 2, TEXT);
-    frame.fill_rect(set_x, y + 5, 2, 2, TEXT);
-    frame.fill_rect(set_x + 7, y + 5, 2, 2, TEXT);
 }
 
 /// 本地时钟 HH:MM:SS。
@@ -98,26 +115,63 @@ pub fn clock_hms() -> String {
     )
 }
 
+/// 本地时钟 HH:MM（顶栏用，省出空间给搜索/蓝牙/音量）。
+pub fn clock_hm() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60)
+}
+
+fn draw_status_icons(frame: &mut Surface, l: RightLayout) {
+    let y = 3;
+    let on = link_up();
+
+    // 1. 搜索：放大镜。
+    Glyph::Search.draw(frame, l.search, y, ICON, TEXT);
+    // 2. 蓝牙：开启时高亮。
+    let bt = super::status_menu::bluetooth_on();
+    Glyph::Bluetooth.draw(
+        frame,
+        l.bluetooth,
+        y,
+        ICON,
+        if bt { ACCENT } else { TEXT },
+    );
+    // 3. 音量：静音时换成打叉喇叭。
+    if super::status_menu::muted() {
+        Glyph::Mute.draw(frame, l.volume, y, ICON, OFFLINE);
+    } else {
+        Glyph::Volume.draw(frame, l.volume, y, ICON, TEXT);
+    }
+    // 4. 联网：有链路高亮。
+    Glyph::Wifi.draw(frame, l.wifi, y, ICON, if on { ACCENT } else { OFFLINE });
+}
+
 pub fn draw(frame: &mut Surface) {
     let w = frame.width();
     frame.fill_rect(0, 0, w, TOPBAR_H as u32, BG);
     frame.fill_rect(0, TOPBAR_H - 1, w, 1, LINE);
 
-    // 左侧：单个极简标志（细线方框 + 中心点）；点击返回桌面由 IntentRouter 处理。
-    frame.draw_rect(8, 6, 8, 8, ACCENT, 1);
-    frame.fill_rect(11, 9, 2, 2, ACCENT);
+    // 左侧：单个极简标志（细线方框 + 中心点）；点击返回桌面。
+    frame.fill_round_rect(super::super::surface::Rect::new(8, 5, 10, 10), 2, ACCENT);
+    frame.fill_rect(11, 8, 4, 4, BG);
+    frame.fill_rect(12, 9, 2, 2, ACCENT);
 
-    // 右侧状态栏：draw_text 的 y 是“行顶”，内部会加字体 ascent（约 9px），
-    // 因此传 -6 让 9px 字形实际落在 row 3..10，垂直居中于 20px 顶栏。
     use crate::gui::text_render;
     let right = w as i32 - 8;
     const TEXT_Y: i32 = -6;
+
+    // 左侧：AI token 速率（真实计数）。
     let rate = format!("{}t/s", token_rate());
-    text_render::draw_text(frame, right - 150, TEXT_Y, &rate, 9.0, TEXT, right);
-    // 状态图标：网络 / 输入法 / 音量 / 设置（用几何图形，零字体依赖）。
-    draw_status_icons(frame, right);
-    let clock = clock_hms();
-    text_render::draw_text(frame, right - 44, TEXT_Y, &clock, 9.0, TEXT, right);
+    text_render::draw_text(frame, 24, TEXT_Y, &rate, 9.0, OFFLINE, 160);
+
+    // 右侧：搜索 / 蓝牙 / 音量 / 联网 + 时钟。
+    let l = right_layout(w as i32);
+    draw_status_icons(frame, l);
+    let clock = clock_hm();
+    text_render::draw_text(frame, l.clock, TEXT_Y, &clock, 9.0, TEXT, right);
     if super::super::notification::unread_notifications() > 0 {
         frame.fill_rect(right - 2, 5, 2, 2, 0xFFE8C07A);
     }
@@ -162,5 +216,16 @@ mod tests {
         }
         assert!(min_y >= 2, "文字顶部不应贴边: {}", min_y);
         assert!(max_y <= TOPBAR_H / 2 + 2, "文字应居中偏上: {}", max_y);
+    }
+
+    #[test]
+    fn right_controls_are_hit_testable() {
+        let l = right_layout(960);
+        assert_eq!(hit(l.search + 4, 6, 960), Some(TopAction::Search));
+        assert_eq!(hit(l.bluetooth + 4, 6, 960), Some(TopAction::Bluetooth));
+        assert_eq!(hit(l.volume + 4, 6, 960), Some(TopAction::Volume));
+        assert_eq!(hit(l.wifi + 4, 6, 960), Some(TopAction::Wifi));
+        assert_eq!(hit(4, 6, 960), Some(TopAction::Brand));
+        assert_eq!(hit(500, 40, 960), None);
     }
 }

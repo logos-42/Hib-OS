@@ -15,6 +15,10 @@ pub enum PageKind {
     Settings,
     Help,
     Advanced,
+    Calendar,
+    Notes,
+    Books,
+    Trash,
 }
 
 impl PageKind {
@@ -28,6 +32,10 @@ impl PageKind {
             PageKind::Settings => "设置",
             PageKind::Help => "帮助",
             PageKind::Advanced => "高级工具",
+            PageKind::Calendar => "日历",
+            PageKind::Notes => "备忘录",
+            PageKind::Books => "图书",
+            PageKind::Trash => "垃圾桶",
         }
     }
 
@@ -42,6 +50,10 @@ impl PageKind {
             PageKind::Settings => "SETTINGS",
             PageKind::Help => "HELP",
             PageKind::Advanced => "ADVANCED",
+            PageKind::Calendar => "CALENDAR",
+            PageKind::Notes => "NOTES",
+            PageKind::Books => "BOOKS",
+            PageKind::Trash => "TRASH",
         }
     }
 }
@@ -86,6 +98,10 @@ impl IntentRouter {
             "设置" | "settings" => Some(Intent::OpenPage(PageKind::Settings)),
             "帮助" | "help" => Some(Intent::OpenPage(PageKind::Help)),
             "高级工具" | "advanced" => Some(Intent::OpenPage(PageKind::Advanced)),
+            "日历" | "calendar" => Some(Intent::OpenPage(PageKind::Calendar)),
+            "备忘录" | "便签" | "notes" => Some(Intent::OpenPage(PageKind::Notes)),
+            "图书" | "书库" | "books" => Some(Intent::OpenPage(PageKind::Books)),
+            "垃圾桶" | "废纸篓" | "回收站" | "trash" => Some(Intent::OpenPage(PageKind::Trash)),
             "返回桌面" | "桌面" | "desktop" => Some(Intent::ReturnDesktop),
             "下一个" | "下一页" => Some(Intent::NextPage),
             "上一个" | "上一页" => Some(Intent::PrevPage),
@@ -142,6 +158,9 @@ impl IntentRouter {
             "Cmd2" => Some(Intent::OpenPage(PageKind::Tasks)),
             "Cmd3" => Some(Intent::OpenPage(PageKind::Permission)),
             "Cmd4" => Some(Intent::OpenPage(PageKind::Files)),
+            "Cmd5" => Some(Intent::OpenPage(PageKind::Calendar)),
+            "Cmd6" => Some(Intent::OpenPage(PageKind::Notes)),
+            "Cmd7" => Some(Intent::OpenPage(PageKind::Books)),
             "ctrl+alt+t" => Some(Intent::OpenTerminal),
             _ => None,
         }
@@ -181,6 +200,19 @@ fn fuzzy_table() -> &'static [(&'static [&'static str], fn() -> Intent)] {
         (&["文件", "目录", "文件夹", "file", "folder", "dir"], || {
             Intent::OpenPage(PageKind::Files)
         }),
+        (&["日历", "日程", "calendar", "schedule"], || {
+            Intent::OpenPage(PageKind::Calendar)
+        }),
+        (&["备忘录", "便签", "note", "memo"], || {
+            Intent::OpenPage(PageKind::Notes)
+        }),
+        (&["图书", "书库", "读书", "book", "library"], || {
+            Intent::OpenPage(PageKind::Books)
+        }),
+        (
+            &["垃圾桶", "废纸篓", "回收站", "trash", "recycle", "bin"],
+            || Intent::OpenPage(PageKind::Trash),
+        ),
         (
             &["观察", "监控", "状态", "observe", "monitor", "status"],
             || Intent::OpenPage(PageKind::Observation),
@@ -231,6 +263,23 @@ mod tests {
             i,
             Intent::RequestPermission { level: AuthLevel::Once, .. }
         ));
+    }
+
+    #[test]
+    fn new_apps_resolve_from_natural_language() {
+        assert_eq!(IntentRouter::resolve("日历"), Some(Intent::OpenPage(PageKind::Calendar)));
+        assert_eq!(
+            IntentRouter::resolve("打开备忘录"),
+            Some(Intent::OpenPage(PageKind::Notes))
+        );
+        assert_eq!(
+            IntentRouter::resolve("我想看看图书"),
+            Some(Intent::OpenPage(PageKind::Books))
+        );
+        assert_eq!(
+            IntentRouter::resolve("清理垃圾桶"),
+            Some(Intent::OpenPage(PageKind::Trash))
+        );
     }
 
     #[test]
