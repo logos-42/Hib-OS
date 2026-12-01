@@ -914,6 +914,11 @@ pub fn memory_engine() -> &'static Mutex<MemoryEngine> {
     MEMORY.get_or_init(|| Mutex::new(MemoryEngine::new()))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    *memory_engine().lock().unwrap() = MemoryEngine::new();
+}
+
 // =====================================================================================
 // 初始化
 // =====================================================================================
@@ -1312,6 +1317,7 @@ mod tests {
 
     #[test]
     fn memory_act_wm() {
+        reset_for_test();
         init();
         let res = memory_act("wm-store 测试内容").unwrap();
         assert!(res.contains("工作记忆存储"));

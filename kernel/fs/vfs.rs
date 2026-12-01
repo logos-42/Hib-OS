@@ -451,6 +451,7 @@ mod tests {
 
     #[test]
     fn vfs_open_read_write_close() {
+        crate::fs::fd_table::reset_for_test();
         let mut v = Vfs::new();
         let fd = v.open(1, "/a.txt", Access::Write).unwrap();
         assert!(v.has_fd(1, fd));

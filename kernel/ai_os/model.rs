@@ -3484,6 +3484,11 @@ pub fn model_serving_engine() -> &'static Mutex<ModelServingEngine> {
     SERVING.get_or_init(|| Mutex::new(ModelServingEngine::new()))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_serving_for_test() {
+    *model_serving_engine().lock().unwrap() = ModelServingEngine::new();
+}
+
 // =====================================================================================
 // 初始化
 // =====================================================================================
@@ -3827,6 +3832,7 @@ mod serving_tests {
 
     #[test]
     fn serving_act_complete() {
+        reset_serving_for_test();
         init();
         serving_act("submit model-a 1 1 2 3 64 0.7 0.9 40 1").unwrap();
         serving_act("process").unwrap();

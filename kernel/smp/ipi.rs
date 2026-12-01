@@ -16,6 +16,11 @@ fn ipi_q() -> &'static Mutex<IpiQueue> {
     IPI_Q.get_or_init(|| Mutex::new(IpiQueue { queue: Vec::new() }))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    ipi_q().lock().unwrap().queue.clear();
+}
+
 /// 发送 IPI 到指定 CPU。
 pub fn ipi_send(target: IrqLine, msg: IpiMessage) -> bool {
     let mut g = ipi_q().lock().unwrap();
@@ -51,6 +56,7 @@ mod tests {
 
     #[test]
     fn send_and_drain() {
+        reset_for_test();
         assert!(ipi_send(IrqLine(1), IpiMessage::Reschedule));
         assert_eq!(ipi_queue_len(), 1);
         let drained = ipi_drain();

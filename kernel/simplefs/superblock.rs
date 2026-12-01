@@ -22,6 +22,11 @@ fn superblock() -> &'static Mutex<Option<SuperBlock>> {
     SUPERBLOCK.get_or_init(|| Mutex::new(None))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    *superblock().lock().unwrap() = None;
+}
+
 /// 格式化文件系统，创建超级块。
 pub fn format(block_size: u64, total_blocks: u64, label: &str) -> Result<(), String> {
     let mut g = superblock().lock().unwrap();
@@ -77,6 +82,7 @@ mod tests {
 
     #[test]
     fn format_and_query() {
+        reset_for_test();
         assert!(format(4096, 10000, "myfs").is_ok());
         assert!(is_formatted());
         let sb = get_superblock().unwrap();
@@ -87,12 +93,14 @@ mod tests {
 
     #[test]
     fn format_duplicate() {
+        reset_for_test();
         format(4096, 1000, "fs1").unwrap();
         assert!(format(4096, 1000, "fs2").is_err());
     }
 
     #[test]
     fn alloc_free_block() {
+        reset_for_test();
         format(4096, 100, "test").unwrap();
         let b = alloc_block().unwrap();
         assert_eq!(b, 0);

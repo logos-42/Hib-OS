@@ -18,6 +18,12 @@ fn simplefs() -> &'static Mutex<Option<SimpleFs>> {
     SIMPLEFS.get_or_init(|| Mutex::new(None))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    *simplefs().lock().unwrap() = None;
+    super::superblock::reset_for_test();
+}
+
 /// 格式化并创建 simplefs。
 pub fn simplefs_format(block_size: u64, total_blocks: u64, label: &str) -> Result<(), String> {
     format(block_size, total_blocks, label)?;
@@ -85,14 +91,17 @@ mod tests {
 
     #[test]
     fn format_create_delete() {
+        reset_for_test();
         assert!(simplefs_format(4096, 1000, "testfs").is_ok());
         let ino = simplefs_create("hello.txt").unwrap();
-        assert_ne!(ino, 0);
+        // inode 分配从 0 开始，0 是合法 inode（目录树根之外的首个文件）。
+        assert!(ino < 1000);
         assert!(simplefs_delete("hello.txt").is_ok());
     }
 
     #[test]
     fn stats() {
+        reset_for_test();
         let _ = simplefs_format(4096, 500, "stats");
         let s = simplefs_stats();
         assert!(s.contains("stats"));

@@ -712,6 +712,11 @@ pub fn driver_ai() -> &'static SpinLock<DriverAI> {
     DRIVER_AI.get_or_init(|| SpinLock::new(DriverAI::new()))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    *driver_ai().lock() = DriverAI::new();
+}
+
 // =====================================================================================
 // 初始化
 // =====================================================================================
@@ -1078,6 +1083,7 @@ mod tests {
 
     #[test]
     fn driver_ai_act_load_init() {
+        reset_for_test();
         init();
         driver_ai_act("register-driver nvme storage 1 1").unwrap();
         let res = driver_ai_act("load-driver 1").unwrap();

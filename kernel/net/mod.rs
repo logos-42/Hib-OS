@@ -432,8 +432,9 @@ mod tests {
     #[test]
     fn receive_frame_icmp_echo_generates_reply() {
         let mut st = NetStack::new();
-        // 对自身发 ICMP Echo Request，应收到 Echo Reply
-        assert!(st.send_ip(ETH_IP, IP_PROTO_ICMP, b"ping!").is_ok());
+        // 对自身发 ICMP Echo Request（必须构造合法 ICMP 包），应收到 Echo Reply。
+        let req = IcmpPacket::echo_request(0, 1, b"ping!".to_vec()).serialize();
+        assert!(st.send_ip(ETH_IP, IP_PROTO_ICMP, &req).is_ok());
         let frame = st.pop_outbound().unwrap();
         assert!(st.process_frame(&frame).is_ok());
         assert_eq!(st.outbound_len(), 1);

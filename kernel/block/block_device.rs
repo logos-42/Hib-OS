@@ -18,6 +18,11 @@ fn block_registry() -> &'static Mutex<BlockDeviceRegistry> {
     }))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    block_registry().lock().unwrap().devices.clear();
+}
+
 /// 注册块设备。
 pub fn block_device_register(dev: BlockDevice) -> Result<(), String> {
     let mut g = block_registry().lock().unwrap();
@@ -70,6 +75,7 @@ mod tests {
 
     #[test]
     fn register_duplicate() {
+        reset_for_test();
         let dev1 = BlockDevice::new("sda", BlockDeviceType::Disk, 512, 100);
         let dev2 = BlockDevice::new("sda", BlockDeviceType::Disk, 512, 100);
         assert!(block_device_register(dev1).is_ok());

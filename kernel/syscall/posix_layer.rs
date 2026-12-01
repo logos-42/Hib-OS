@@ -463,6 +463,11 @@ impl PosixState {
         STATE.get_or_init(|| Mutex::new(PosixState::new()))
     }
 
+    #[cfg(test)]
+    pub(crate) fn reset_for_test() {
+        *Self::state().lock().unwrap() = PosixState::new();
+    }
+
     /// 以当前进程上下文执行一个只读操作。
     fn with<R>(f: impl FnOnce(&PosixState) -> R) -> R {
         let g = Self::state().lock().unwrap();
@@ -1200,13 +1205,18 @@ impl PosixLayer {
 
     // ---------- 文件控制 / 设备 ----------
 
-    fn sys_fcntl(_fd: i32, cmd: i32, _arg: usize) -> PosixResult<usize> {
-        // 简化：只支持 F_GETFL(3) 返回当前 flags，其余返回 EINVAL。
-        if cmd == 3 {
-            Ok(0) // 占位：返回 RDONLY
-        } else {
-            Err(PosixError::EINVAL)
-        }
+    fn sys_fcntl(fd: i32, cmd: i32, _arg: usize) -> PosixResult<usize> {
+        // 必须先校验 fd，否则对任意无效描述符的 F_GETFL 都会返回成功。
+        PosixState::with(|st| {
+            if !st.fds.contains_key(&fd) {
+                return Err(PosixError::EBADF);
+            }
+            if cmd == 3 {
+                Ok(0) // 简化：当前 flags 恒为 RDONLY
+            } else {
+                Err(PosixError::EINVAL)
+            }
+        })
     }
 
     fn sys_ioctl(_fd: i32, _request: usize) -> PosixResult<usize> {
@@ -1551,6 +1561,7 @@ mod tests {
 
     #[test]
     fn fcntl_ioctl_select_poll_time() {
+        PosixState::reset_for_test();
         PosixLayer::init();
         // fcntl F_GETFL(3)。
         assert_eq!(

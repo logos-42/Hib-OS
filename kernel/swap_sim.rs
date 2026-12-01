@@ -500,15 +500,19 @@ mod tests {
     }
     #[test]
     fn swap_out_and_in() {
-        let path = test_swap_path();
+        // 独立路径，避免与同进程内其它 swap 测试共享状态。
+        let path = test_swap_path().with_extension("out_in.swp");
         let _ = fs::remove_file(&path);
         let mut area = SwapArea::new(&path, 64).unwrap();
         let data = vec![0xAAu8; 4096];
         let slot = area.swap_out(100, &data).unwrap();
         assert_eq!(slot.index(), 0);
         assert_eq!(area.used_slots(), 1);
-        let read_back = area.swap_in(slot).unwrap();
+        // swap_in_count 统计的是缺页处理路径（page_fault_handler），
+        // 直接 swap_in 不计数——用 page_fault_handler 验证换入。
+        let read_back = area.page_fault_handler(100).unwrap();
         assert_eq!(read_back, data);
+        let _ = slot;
         assert_eq!(area.swap_out_count(), 1);
         assert_eq!(area.swap_in_count(), 1);
         let _ = fs::remove_file(&path);
@@ -573,7 +577,7 @@ mod tests {
     }
     #[test]
     fn swap_slot_out_of_range() {
-        let path = test_swap_path();
+        let path = test_swap_path().with_extension("range.swp");
         let _ = fs::remove_file(&path);
         let mut area = SwapArea::new(&path, 4).unwrap();
         let data = vec![0u8; 4096];
@@ -583,10 +587,10 @@ mod tests {
         }
         // 第 5 次应失败（SlotOutOfRange）
         assert_eq!(area.swap_out(99, &data).unwrap_err(), SwapError::SlotOutOfRange);
-        // 无效插槽 swap_in
+        // 超出范围的插槽索引返回 SlotOutOfRange。
         assert_eq!(
             area.swap_in(SwapSlot(99)).unwrap_err(),
-            SwapError::SlotUnused
+            SwapError::SlotOutOfRange
         );
         let _ = fs::remove_file(&path);
     }

@@ -84,6 +84,11 @@ fn fd_registry_inner() -> &'static SpinLock<FdRegistry> {
     FD_REGISTRY.get_or_init(|| SpinLock::new(FdRegistry { tables: BTreeMap::new() }))
 }
 
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    fd_registry_inner().lock().tables.clear();
+}
+
 /// 为进程分配 fd。
 pub fn fd_alloc(pid: u64, ino: u64, access: Access) -> u64 {
     let mut g = fd_registry_inner().lock();

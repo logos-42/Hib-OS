@@ -250,6 +250,11 @@ impl DmaEngine {
         ENGINE.get_or_init(|| SpinLock::new(Self::new()))
     }
 
+    #[cfg(test)]
+    pub(crate) fn reset_for_test() {
+        *Self::engine().lock() = Self::new();
+    }
+
     // ------ 通道管理 ------
 
     /// 分配一个新 DMA 通道，返回通道索引。
@@ -637,6 +642,7 @@ mod tests {
 
     #[test]
     fn sense_and_act() {
+        DmaEngine::reset_for_test();
         let snap = dma_sense_snapshot();
         assert!(snap.contains("dma_engine"));
         assert!(dma_act_raw("stats").is_ok());
