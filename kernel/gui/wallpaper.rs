@@ -82,9 +82,10 @@ pub struct WallpaperBank {
 impl WallpaperBank {
     fn new() -> Self {
         Self {
-            name: "sunset".to_string(),
+            // 默认与 `build_desktop` / `build_demo` 一致：干净冷调，而不是高饱和落日。
+            name: "mist".to_string(),
             fit: Fit::Stretch,
-            base: make_style("sunset", BASE_W, BASE_H),
+            base: make_style("mist", BASE_W, BASE_H),
             background: argb(255, 0x0b, 0x0b, 0x18),
             changes: 0,
         }

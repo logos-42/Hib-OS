@@ -494,8 +494,12 @@ fn dispatch_intent_first(comp: &mut Compositor, ev: &Event) -> Option<Vec<Effect
         }
     }
     if let Event::MouseDown { x, y, button: MouseButton::Left } = ev {
-        // 垃圾桶：固定在桌面最右下角，只在桌面可见时生效。
+        // 指针下有窗口时，桌面图标 / 垃圾桶不再抢点击：
+        // 窗口在 z 序上高于桌面，点到的应该是窗口。
+        let over_window = comp.hit_test(*x, *y).is_some();
+        // 垃圾桶：固定在桌面最右下角，只在桌面可见且没被窗口盖住时生效。
         if desktop_shell::on_desktop()
+            && !over_window
             && desktop_shell::trash::hit(*x, *y, comp.width(), comp.height())
         {
             super::workspace::workspaces()
@@ -507,7 +511,7 @@ fn dispatch_intent_first(comp: &mut Compositor, ev: &Event) -> Option<Vec<Effect
             return Some(vec![Effect::Redraw]);
         }
         // 桌面图标：日历 / 备忘录 / 图书 / 设置等入口。
-        if desktop_shell::on_desktop() {
+        if desktop_shell::on_desktop() && !over_window {
             if let Some(page) = desktop_shell::desktop_grid::hit(*x, *y, comp.width(), comp.height()) {
                 super::workspace::workspaces()
                     .lock()
@@ -684,6 +688,29 @@ mod tests {
         });
         assert_eq!(c.focused(), Some(a));
         assert_eq!(c.windows().last().unwrap().id, a);
+    }
+
+    #[test]
+    fn window_takes_click_over_desktop_icon() {
+        // 桌面图标在窗口之下：窗口压住图标区域时，点击归窗口，不能打开页面。
+        let (mut c, a, _b) = setup();
+        let (wx, wy) = {
+            let w = c.window(a).unwrap();
+            (w.x, w.y)
+        };
+        // 该点同时落在 A 的标题栏与左上角第一个桌面图标内。
+        assert!(super::super::desktop_shell::desktop_grid::hit(wx + 20, wy + 10, 800, 600).is_some());
+        dispatch(&mut c, &Event::MouseDown {
+            x: wx + 20,
+            y: wy + 10,
+            button: MouseButton::Left,
+        });
+        assert_eq!(c.focused(), Some(a));
+        assert_eq!(
+            super::super::workspace::workspaces().lock().unwrap().current_kind(),
+            None,
+            "点击窗口不能同时打开桌面图标对应的页面"
+        );
     }
 
     #[test]

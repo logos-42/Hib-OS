@@ -159,16 +159,19 @@ pub fn draw(frame: &mut Surface) {
     frame.fill_rect(0, TOPBAR_H - 1, w, 1, LINE);
 
     // 左侧：单个极简标志（细线方框 + 中心点）；点击返回桌面。
-    frame.fill_round_rect(super::super::surface::Rect::new(8, 5, 10, 10), 2, ACCENT);
-    frame.fill_rect(11, 8, 4, 4, BG);
+    // 用描边而不是实心块：和整套 1px 线性图标同一语言，也不抢时钟的注意力。
+    frame.draw_rect(9, 6, 8, 8, ACCENT, 1);
     frame.fill_rect(12, 9, 2, 2, ACCENT);
 
     use crate::gui::text_render;
     let right = w as i32 - 8;
 
-    // 左侧：AI token 速率（真实计数）。
-    let rate = format!("{}t/s", token_rate());
-    text_render::draw_text(frame, 24, TEXT_Y, &rate, 9.0, OFFLINE, 160);
+    // 左侧：品牌字。AI token 速率只在真的在跑（>0）时才追加，空闲不占位。
+    let end = text_render::draw_text(frame, 24, TEXT_Y, "HIB-OS", 9.0, TEXT, 160);
+    let rate = token_rate();
+    if rate > 0 {
+        text_render::draw_text(frame, end + 8, TEXT_Y, &format!("{rate}t/s"), 9.0, OFFLINE, 200);
+    }
 
     // 右侧：搜索 / 蓝牙 / 音量 / 联网 + 时钟。
     let l = right_layout(w as i32);
