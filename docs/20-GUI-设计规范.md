@@ -52,7 +52,7 @@
 
 | 层级 | 字号 (px) | 典型用途 |
 |---|---|---|
-| Display | 13.0 | 窗口内大标题（`UPDATE CENTER`） |
+| Display | 13.0 | 窗口内大标题（`BATCH PLAN`） |
 | Body | 10.5 | 列表主文本、按钮标签 |
 | Body-sm | 10.0 | 摘要、数值 |
 | Caption | 9.5 | 日志、按钮小字 |
@@ -229,7 +229,8 @@ STAGED / APPLIED / VERIFIED ──ROLLBACK──► ROLLED BACK ──STAGE─�
 ### 5.4 窗口布局
 
 ```
-┌ UPDATE CENTER ─────────────────────── AUTO ON ┐
+ 标题栏：UPDATE CENTER            （客户端内不再重复标题）
+┌ BATCH PLAN ────────────────────────── AUTO ON ┐
 │ 9 batches · 1 verified · … · plan built       │
 │ ▰▰▰▰▰▰▱▱▱  (每批一段，颜色=状态)              │
 │ ID  BATCH              RISK  +LOC FILES STAGE │
@@ -237,8 +238,11 @@ STAGED / APPLIED / VERIFIED ──ROLLBACK──► ROLLED BACK ──STAGE─�
 │ …                                             │
 │ [PLAN][REVIEW][STAGE][APPLY][VERIFY]          │
 │ [ROLLBACK][APPLY ALL][AUTO][AI REVIEW][CLOSE] │
-│ AUDIT LOG                                     │
-│ › 03 update center · STAGED -> APPLIED …      │
+│ ┌ AUDIT LOG ──────────────────────────────┐   │
+│ │ › 03 update center · STAGED -> APPLIED …│   │
+│ │ ….… 5 行，填满窗口底部 ……                │   │
+│ │ ── LAST ▸ review 03 · act …             │   │
+│ └─────────────────────────────────────────┘   │
 └───────────────────────────────────────────────┘
 ```
 

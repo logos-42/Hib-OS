@@ -242,10 +242,10 @@ mod tests {
         if !font_available(FontFamily::YaHei) {
             return;
         }
-        let mut s = Surface::filled(120, 30, 0xFF00_0000);
+        let mut s = Surface::filled(120, 30, 0);
         draw_text(&mut s, 2, 2, "hl", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
         let asc = ink_top(&s);
-        let mut t = Surface::filled(120, 30, 0xFF00_0000);
+        let mut t = Surface::filled(120, 30, 0);
         draw_text(&mut t, 2, 2, "oo", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
         let xh = ink_top(&t);
         // 升部字母的墨迹顶边必须比 x 高度字母更高（更小的 y），差值 2~4px。
@@ -255,9 +255,9 @@ mod tests {
             "升部与 x 高度顶边差 {diff}px，说明基线错位（期望 1~4px）"
         );
         // 底边对齐：两者都落在同一基线附近，误差不超过 2px。
-        let mut s2 = Surface::filled(120, 30, 0xFF00_0000);
+        let mut s2 = Surface::filled(120, 30, 0);
         draw_text(&mut s2, 2, 2, "hl", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
-        let mut t2 = Surface::filled(120, 30, 0xFF00_0000);
+        let mut t2 = Surface::filled(120, 30, 0);
         draw_text(&mut t2, 2, 2, "oo", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
         let d = ink_bottom(&s2) as i32 - ink_bottom(&t2) as i32;
         assert!(d.abs() <= 2, "底边差 {d}px，基线未对齐");

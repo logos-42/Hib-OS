@@ -247,6 +247,8 @@ impl Compositor {
     pub fn compose(&mut self) -> &Surface {
         let began = get_time_ns();
         self.paint_wallpaper();
+        // 桌面图标 / 垃圾桶属于壁纸层，必须画在窗口之下，否则会压在窗口内容上。
+        super::desktop_shell::draw_desktop(&mut self.frame);
 
         // 焦点窗口最后画，确保最上。
         let focused = self.focused;

@@ -344,6 +344,33 @@ pub fn workspaces() -> &'static Mutex<WorkspaceManager> {
 mod tests {
     use super::*;
 
+    /// 全屏页面设计快照（默认忽略）。用法：
+    /// `HIBOS_SHOT=/tmp/page.bmp HIBOS_PAGE=calendar cargo test --lib page_snapshot -- --ignored`
+    #[test]
+    #[ignore]
+    fn page_snapshot() {
+        let kind = match std::env::var("HIBOS_PAGE").unwrap_or_default().as_str() {
+            "notes" => PageKind::Notes,
+            "books" => PageKind::Books,
+            "files" => PageKind::Files,
+            "conversation" => PageKind::Conversation,
+            "tasks" => PageKind::Tasks,
+            "settings" => PageKind::Settings,
+            _ => PageKind::Calendar,
+        };
+        {
+            let mut m = workspaces().lock().unwrap();
+            m.pages.clear();
+            m.open(kind, 960, 600);
+        }
+        let path = std::env::var("HIBOS_SHOT").unwrap_or_else(|_| "page.bmp".into());
+        let mut c = crate::gui::compositor::Compositor::new(960, 600);
+        let frame = c.compose().clone();
+        let n = crate::gui::bmp::save(&frame, &path).unwrap();
+        println!("page {:?} {} bytes -> {}", kind, n, path);
+        workspaces().lock().unwrap().current = None;
+    }
+
     #[test]
     fn open_page_goes_fullscreen() {
         let mut mgr = WorkspaceManager::new();

@@ -43,12 +43,14 @@ pub const TITLE: &str = "UPDATE CENTER";
 
 const PAD: i32 = 14;
 const ROW_H: i32 = 22;
+/// 状态胶囊宽度：容纳最长标签 `PROPOSED`（9px 字号）并留出左右内边距。
+const CHIP_W: u32 = 78;
 const BTN_H: i32 = 22;
 const TABLE_TOP: i32 = 64;
 const BTN_ROW1_Y: i32 = 270;
 const BTN_ROW2_Y: i32 = 298;
 const LOG_TOP: i32 = 332;
-const LOG_LINES: usize = 4;
+const LOG_LINES: usize = 5;
 
 // ============================================================================
 // 数据模型
@@ -760,7 +762,7 @@ fn render_client(s: &mut Surface, uc: &UpdateCenter) {
     s.fill_rect(0, 0, s.width(), 2, pal::TEAL);
 
     // 1) 标题行。
-    txt(s, PAD, 8, "UPDATE CENTER", 13.0, pal::TEAL, w - PAD);
+    txt(s, PAD, 8, "BATCH PLAN", 13.0, pal::TEAL, w - PAD);
     let auto = if uc.auto { "AUTO ON" } else { "AUTO OFF" };
     right_text(
         s,
@@ -802,7 +804,8 @@ fn render_client(s: &mut Surface, uc: &UpdateCenter) {
     // 4) 列头。
     txt(s, PAD + 4, 53, "ID", 9.0, pal::OVERLAY0, w);
     txt(s, PAD + 30, 53, "BATCH", 9.0, pal::OVERLAY0, w);
-    let stage_x = w - PAD - 70;
+    // 胶囊列宽度按最长状态标签（PROPOSED）留足内边距，避免文字贴边。
+    let stage_x = w - PAD - 82;
     right_text(s, stage_x - 4, 53, "FILES", 9.0, pal::OVERLAY0);
     right_text(s, stage_x - 46, 53, "+LOC", 9.0, pal::OVERLAY0);
     right_text(s, stage_x - 96, 53, "RISK", 9.0, pal::OVERLAY0);
@@ -816,7 +819,8 @@ fn render_client(s: &mut Surface, uc: &UpdateCenter) {
             s.fill_round_rect(r, 4, pal::SURFACE0);
             s.fill_rect(r.x, r.y + 3, 2, r.h.saturating_sub(6), pal::TEAL);
         }
-        let y = r.y + 4;
+        // 10px 字号的墨迹高 9px、行高 20px：y = 行顶 + 3 时上下各留 5~6px，视觉居中。
+        let y = r.y + 3;
         txt(
             s,
             r.x + 6,
@@ -839,12 +843,12 @@ fn render_client(s: &mut Surface, uc: &UpdateCenter) {
         right_text(s, stage_x - 46, y, &format!("{}", b.delta), 10.0, pal::SUBTEXT0);
         right_text(s, stage_x - 96, y, b.risk.label(), 9.5, b.risk.color());
         // 状态胶囊。
-        let chip = Rect::new(stage_x, r.y + 3, 66, 16);
+        let chip = Rect::new(stage_x, r.y + 3, CHIP_W, 16);
         s.fill_round_rect(chip, 7, argb(70, 0, 0, 0));
         s.draw_rect(chip.x, chip.y, chip.w, chip.h, b.stage.color(), 1);
         let label = b.stage.label();
         let lx = chip.x + (chip.w as i32 - text_w(label, 9.0)) / 2;
-        txt(s, lx.max(chip.x + 3), chip.y + 3, label, 9.0, b.stage.color(), chip.right());
+        txt(s, lx.max(chip.x + 3), chip.y + 1, label, 9.0, b.stage.color(), chip.right());
     }
 
     // 6) 按钮。
@@ -881,18 +885,33 @@ fn render_client(s: &mut Surface, uc: &UpdateCenter) {
         txt(s, lx.max(r.x + 3), r.y + 6, label, 9.5, color, r.right());
     }
 
-    // 7) 审计日志。
+    // 7) 审计日志：做成填满底部的面板，末尾固定一行 LAST 状态，
+    //    避免窗口下方出现大片空白。
+    let panel = Rect::new(
+        PAD - 6,
+        LOG_TOP - 8,
+        (w - (PAD - 6) * 2).max(40) as u32,
+        (h - (LOG_TOP - 8) - 8).max(24) as u32,
+    );
+    s.fill_round_rect(panel, 8, pal::MANTLE);
+    s.draw_rect(panel.x, panel.y, panel.w, panel.h, pal::SURFACE0, 1);
+
     txt(s, PAD, LOG_TOP, "AUDIT LOG", 9.0, pal::OVERLAY0, w - PAD);
     let shown = uc.log.len().min(LOG_LINES);
     let start = uc.log.len() - shown;
     for (i, line) in uc.log[start..].iter().enumerate() {
         let y = LOG_TOP + 14 + i as i32 * 16;
-        if y + 12 > h {
+        if y + 12 > panel.bottom() - 18 {
             break;
         }
         txt(s, PAD, y, "›", 10.0, pal::TEAL, w);
-        txt(s, PAD + 12, y, line, 9.5, pal::SUBTEXT0, w - PAD);
+        txt(s, PAD + 12, y, line, 9.5, pal::SUBTEXT0, panel.right() - 6);
     }
+    // 底部状态：最近一次动作，与上面的历史日志互为"当前态 / 变更流"。
+    let sep_y = panel.bottom() - 20;
+    s.fill_rect(panel.x + 8, sep_y, panel.w.saturating_sub(16), 1, pal::SURFACE0);
+    txt(s, PAD, sep_y + 5, "LAST", 9.0, pal::OVERLAY0, w - PAD);
+    txt(s, PAD + 34, sep_y + 5, &uc.last, 9.5, pal::TEAL, panel.right() - 6);
 }
 
 // ============================================================================

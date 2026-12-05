@@ -41,11 +41,19 @@ pub fn on_desktop() -> bool {
 ///
 /// 层级（从下到上）：桌面图标 / 垃圾桶 → Dock → 启动台 → 状态面板 → 顶栏。
 /// 全屏页面打开时不画桌面图标与垃圾桶，避免压在页面内容上。
-pub fn draw_shell(frame: &mut Surface, windows: &[Window], focused: Option<u64>) {
+/// 桌面层：图标网格 + 垃圾桶。属于壁纸的一部分，必须画在窗口之下。
+pub fn draw_desktop(frame: &mut Surface) {
     if on_desktop() {
         desktop_grid::draw(frame);
         trash::draw(frame);
     }
+}
+
+/// 合成浮动外壳到帧缓冲的最上层。
+///
+/// 层级（从下到上）：窗口 → 光标 → 命令板 → Dock → 启动台 → 状态面板 → 顶栏。
+/// 桌面图标与垃圾桶不在这里画（见 [`draw_desktop`]），否则会压在窗口内容上。
+pub fn draw_shell(frame: &mut Surface, windows: &[Window], focused: Option<u64>) {
     dock::draw(frame, windows, focused);
     launchpad::draw(frame);
     status_menu::draw(frame);
@@ -73,6 +81,8 @@ mod tests {
     #[test]
     fn shell_draws_topbar_and_dock() {
         let mut s = Surface::filled(960, 600, 0xFF000000);
+        // 桌面层（图标/垃圾桶）在窗口之下，由合成器单独调用，这里模拟同一顺序。
+        draw_desktop(&mut s);
         draw_shell(&mut s, &[], None);
         // 顶栏底色。
         assert_eq!(s.get(0, 0), Some(0xFF161922));
@@ -84,6 +94,19 @@ mod tests {
         // 右下角垃圾桶可见。
         let t = trash::rect(960, 600);
         assert_ne!(s.get(t.x + 14, t.y + 24), Some(0xFF000000));
+    }
+
+    /// 桌面层设计快照（默认忽略）。用法：
+    /// `HIBOS_SHOT=/tmp/desk.bmp cargo test --lib desktop_snapshot -- --ignored`
+    #[test]
+    #[ignore]
+    fn desktop_snapshot() {
+        use crate::gui::compositor::Compositor;
+        let path = std::env::var("HIBOS_SHOT").unwrap_or_else(|_| "desktop.bmp".into());
+        let mut c = Compositor::new(960, 600);
+        let frame = c.compose().clone();
+        let n = crate::gui::bmp::save(&frame, &path).unwrap();
+        println!("desktop {} bytes -> {}", n, path);
     }
 
     #[test]

@@ -25,6 +25,10 @@ const ICON: i32 = 14;
 const GAP: i32 = 8;
 const CLOCK_W: i32 = 30;
 
+/// 顶栏文字的"行顶" y。顶栏只有 20px 高，9px 字号的墨迹高 8px；
+/// y=3 时墨迹落在第 6..13 行，上下各留 6px，视觉居中。
+const TEXT_Y: i32 = 3;
+
 /// 累计生成的 token 数（真实计数，由推理路径调用 [`record_tokens`] 累加）。
 static TOKENS: AtomicU64 = AtomicU64::new(0);
 static RATE_WINDOW_NS: OnceLock<u64> = OnceLock::new();
@@ -161,7 +165,6 @@ pub fn draw(frame: &mut Surface) {
 
     use crate::gui::text_render;
     let right = w as i32 - 8;
-    const TEXT_Y: i32 = -6;
 
     // 左侧：AI token 速率（真实计数）。
     let rate = format!("{}t/s", token_rate());
@@ -201,9 +204,9 @@ mod tests {
 
     #[test]
     fn status_text_is_vertically_centered() {
-        // 文字应落在顶栏上半区（row 2..11），不能贴底边（row 18）。
+        // 时钟文字必须在顶栏里垂直居中：上下留白差值不超过 2px，且都不贴边。
         let mut s = Surface::filled(200, TOPBAR_H as u32, BG);
-        crate::gui::text_render::draw_text(&mut s, 90, -6, "23:45", 9.0, TEXT, 196);
+        crate::gui::text_render::draw_text(&mut s, 90, TEXT_Y, "23:45", 9.0, TEXT, 196);
         let mut min_y = TOPBAR_H;
         let mut max_y = 0;
         for y in 0..TOPBAR_H {
@@ -214,8 +217,14 @@ mod tests {
                 }
             }
         }
-        assert!(min_y >= 2, "文字顶部不应贴边: {}", min_y);
-        assert!(max_y <= TOPBAR_H / 2 + 2, "文字应居中偏上: {}", max_y);
+        let above = min_y;
+        let below = TOPBAR_H - 1 - max_y;
+        assert!(above >= 2, "文字顶部不应贴边: {}", min_y);
+        assert!(below >= 2, "文字底部不应贴边: {}", max_y);
+        assert!(
+            (above - below).abs() <= 2,
+            "文字未垂直居中：上留白 {above}px / 下留白 {below}px"
+        );
     }
 
     #[test]
