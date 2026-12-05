@@ -99,35 +99,80 @@ impl WorkspaceManager {
         text_render::draw_text(frame, w - PAD_X - hw, 56, hint, 9.0, MUTED, w - PAD_X);
         frame.fill_rect(PAD_X, 74, 140, 2, text_render::ACCENT);
 
-        // 2) 内容卡片。
-        let card = Rect::new(
-            PAD_X,
-            92,
-            (w - PAD_X * 2).max(200) as u32,
-            (h - 92 - 72).max(120) as u32,
-        );
+        // 2) 内容卡片：高度跟着内容走。
+        //    固定满高会让"只有一两行"的页面（设置 / 文件）出现一大片死白，
+        //    看起来像渲染没跑完；卡片收紧后空白落在页面底色上，读作留白。
+        let lines = page_lines(page.kind);
+        let avail = (h - CARD_TOP - PAGE_FOOT - super::desktop_shell::DOCK_H).max(120);
+        let card_h = content_height(page.kind, lines.len()).min(avail).max(120);
+        let card = Rect::new(PAD_X, CARD_TOP, (w - PAD_X * 2).max(200) as u32, card_h as u32);
         frame.fill_round_rect(card, 10, CARD_BG);
         frame.draw_rect(card.x, card.y, card.w, card.h, CARD_LINE, 1);
 
         // 3) 内容。
         if page.kind == PageKind::Calendar {
             draw_calendar(frame, card);
-            return;
-        }
-        let lines = page_lines(page.kind);
-        let left = card.x + 20;
-        let max_y = card.bottom() - 12;
-        let mut y = card.y + 18;
-        for line in lines {
-            if y + 14 > max_y {
-                break;
+        } else {
+            let left = card.x + 20;
+            let value_x = card.x + 232;
+            let max_y = card.bottom() - 12;
+            let mut y = card.y + 18;
+            for line in &lines {
+                if y + 14 > max_y {
+                    break;
+                }
+                if !line.is_empty() {
+                    // `\t` 表示"标签 + 数值"两列：比例字体下用空格对齐会歪，
+                    // 数值必须画在固定 x 上。
+                    match line.split_once('\t') {
+                        Some((key, value)) => {
+                            text_render::draw_text(frame, left, y, key, 12.0, MUTED, value_x - 8);
+                            text_render::draw_text(frame, value_x, y, value, 12.0, BODY, card.right() - 12);
+                        }
+                        None => {
+                            text_render::draw_text(frame, left, y, line, 12.0, BODY, card.right() - 12);
+                        }
+                    }
+                }
+                y += 19;
             }
-            if !line.is_empty() {
-                text_render::draw_text(frame, left, y, &line, 12.0, BODY, card.right() - 12);
-            }
-            y += 19;
         }
+
+        // 4) 页脚状态条：给页面一个视觉下边界，同时报出本页行数。
+        draw_page_footer(frame, page.kind, lines.len());
     }
+}
+
+/// 内容卡片需要多高（含上下内边距），只用来决定卡片边界，不参与绘制。
+fn content_height(kind: PageKind, line_count: usize) -> i32 {
+    if kind == PageKind::Calendar {
+        let (first_weekday, dim, _) = month_layout();
+        let rows = (first_weekday as i32 + dim as i32 + 6) / 7;
+        // 16(标题) + 30(星期表头) + 24(首行日期) + rows*28 + 8(下边距)
+        16 + 30 + 24 + rows * 28 + 8
+    } else {
+        // 18(上内边距) + 每行 19px（末行不额外补行距）+ 12(下内边距)
+        18 + (line_count as i32 * 19 - 5).max(19) + 12
+    }
+}
+
+/// 页脚分隔线的 y：必须整条落在 Dock 之上。
+/// Dock 是浮层，压住页脚会像画歪了。
+fn page_footer_base(h: i32) -> i32 {
+    h - PAGE_FOOT - super::desktop_shell::DOCK_H
+}
+
+/// 页脚：左侧页面名，右侧行数，中间一条细分隔线。
+fn draw_page_footer(frame: &mut Surface, kind: PageKind, rows: usize) {
+    let w = frame.width() as i32;
+    let h = frame.height() as i32;
+    let base = page_footer_base(h);
+    let y = base + 6;
+    frame.fill_rect(PAD_X, base, (w - PAD_X * 2) as u32, 1, CARD_LINE);
+    text_render::draw_text(frame, PAD_X, y, kind.label_en(), 9.0, MUTED, w / 2);
+    let right = format!("{} rows    HIB-OS", rows);
+    let rw = text_render::measure(&right, 9.0);
+    text_render::draw_text(frame, w - PAD_X - rw, y, &right, 9.0, MUTED, w - PAD_X);
 }
 
 /// 当月网格元数据：(当月 1 号是周几, 当月天数, 今天)。
@@ -202,12 +247,35 @@ fn draw_calendar(frame: &mut Surface, card: Rect) {
 /// 按页面类型收集真实内核数据，返回可直接渲染的 ASCII 行。
 fn page_lines(kind: PageKind) -> Vec<String> {
     match kind {
-        PageKind::Conversation => vec![
-            "Say what you want to do.".to_string(),
-            "Try: \"open tasks\" / \"show permissions\" / \"back to desktop\".".to_string(),
-            String::new(),
-            "This page never shows terminal commands.".to_string(),
-        ],
+        PageKind::Conversation => {
+            let mut lines = vec![
+                "palette\tCmd+K".to_string(),
+                String::new(),
+                "Type a request; Enter runs it.".to_string(),
+                "Every request becomes an auditable act, never a shell string.".to_string(),
+                String::new(),
+                "TRY SAYING".to_string(),
+                "  open tasks".to_string(),
+                "  show permissions".to_string(),
+                "  update status".to_string(),
+                "  back to desktop".to_string(),
+                String::new(),
+            ];
+            // 活动流：真实系统事件，而不是写死的示例。
+            let recent = super::notification::recent(6);
+            lines.push(format!("ACTIVITY\t{}", recent.len()));
+            if recent.is_empty() {
+                lines.push("  nothing yet".to_string());
+            }
+            for n in &recent {
+                let hm = {
+                    let secs = n.timestamp;
+                    format!("{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60)
+                };
+                lines.push(format!("  {}  {}  {}", hm, n.r#type.label(), n.title));
+            }
+            lines
+        }
         PageKind::Tasks => {
             use crate::ai_os::agent_proc::{agents, AgentPcbState};
             let t = agents().lock().unwrap_or_else(|e| e.into_inner());
@@ -215,12 +283,17 @@ fn page_lines(kind: PageKind) -> Vec<String> {
             let ready = t.state_count(AgentPcbState::Ready);
             let running = t.state_count(AgentPcbState::Running);
             let blocked = t.state_count(AgentPcbState::Blocked);
-            vec![
-                format!("agents total  {}", total),
-                format!("ready         {}", ready),
-                format!("running       {}", running),
-                format!("waiting       {}", blocked),
-            ]
+            let mut lines = vec![
+                format!("agents\t{}", total),
+                format!("ready\t{}", ready),
+                format!("running\t{}", running),
+                format!("waiting\t{}", blocked),
+            ];
+            if total == 0 {
+                lines.push(String::new());
+                lines.push("No agent processes yet - ask CHAT to start one.".to_string());
+            }
+            lines
         }
         PageKind::Permission => {
             let pm = crate::permission::permission_manager()
@@ -229,22 +302,44 @@ fn page_lines(kind: PageKind) -> Vec<String> {
             let agents = pm.list_agents();
             let pending = super::notification::unread_notifications();
             vec![
-                format!("agents with permissions  {}", agents.len()),
-                format!("notifications waiting   {}", pending),
+                format!("agents with permissions\t{}", agents.len()),
+                format!("notifications waiting\t{}", pending),
                 String::new(),
                 "High-risk actions always ask for your approval.".to_string(),
             ]
         }
         PageKind::Files => {
-            let stats = crate::fs::vfs::vfs_stats();
-            let mut lines: Vec<String> = stats
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .map(|l| l.trim_end().to_string())
-                .take(8)
-                .collect();
-            if lines.is_empty() {
-                lines.push("(no files yet)".to_string());
+            let mut lines: Vec<String> = Vec::new();
+            // 1) 真实 VFS 根目录。冷启动时根为空，如实说明而不是留白。
+            match crate::fs::vfs::list_dir("/") {
+                Ok(entries) if !entries.is_empty() => {
+                    let dirs = entries.iter().filter(|(_, _, d)| *d).count();
+                    lines.push(format!(
+                        "VFS    {} entries   {} dirs / {} files",
+                        entries.len(),
+                        dirs,
+                        entries.len() - dirs
+                    ));
+                    for (name, _ino, is_dir) in entries.iter().take(10) {
+                        lines.push(format!("{}  {}", if *is_dir { "DIR " } else { "FILE" }, name));
+                    }
+                    if entries.len() > 10 {
+                        lines.push(format!("... {} more", entries.len() - 10));
+                    }
+                }
+                _ => lines.push("VFS    empty (cold boot)".to_string()),
+            }
+
+            // 2) AI 生成的 app：这是 Hib-OS 里"文件"的主要来源，必须能在这里看到。
+            let apps = crate::ai_factory::list_manifests();
+            lines.push(String::new());
+            lines.push(format!("AI APPS   {}", apps.len()));
+            for m in apps.iter().take(10) {
+                let how = if m.fallback { "template" } else { "wasm" };
+                lines.push(format!("{}   {}   {}", how, m.name, m.kind));
+            }
+            if apps.is_empty() {
+                lines.push("(none yet - ask CHAT to build an app)".to_string());
             }
             lines
         }
@@ -252,10 +347,10 @@ fn page_lines(kind: PageKind) -> Vec<String> {
             let s = crate::monitor::get_stats();
             let up_s = s.system_uptime_ns / 1_000_000_000;
             vec![
-                format!("uptime        {}s", up_s),
-                format!("tokens live   {}", s.active_tokens),
-                format!("tasks done    {}", s.total_tasks_completed),
-                format!("tasks failed  {}", s.total_tasks_failed),
+                format!("uptime\t{}s", up_s),
+                format!("tokens live\t{}", s.active_tokens),
+                format!("tasks done\t{}", s.total_tasks_completed),
+                format!("tasks failed\t{}", s.total_tasks_failed),
             ]
         }
         PageKind::Settings => vec![
@@ -361,6 +456,9 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 
 /// 页面留白与配色（全屏页面统一使用，保证 7 个页面版式一致）。
 const PAD_X: i32 = 40;
+/// 页头下方卡片顶边，以及页脚预留高度。
+const CARD_TOP: i32 = 92;
+const PAGE_FOOT: i32 = 56;
 const PAGE_BG: u32 = 0xFF14151D;
 const CARD_BG: u32 = 0xFF1B1D27;
 const CARD_LINE: u32 = 0xFF272B3A;
@@ -497,6 +595,35 @@ mod tests {
         // 网格必须能完整容纳：起始偏移 + 天数 = 需要的格子数。
         let cells = first_weekday + dim;
         assert!(cells <= 37, "网格行数超过 6 行");
+    }
+
+    #[test]
+    fn card_height_follows_content() {
+        // 卡片高度必须随内容增长，而不是永远占满（否则短页面会留一大片死白）。
+        let short = content_height(PageKind::Settings, 3);
+        let long = content_height(PageKind::Settings, 12);
+        assert!(long > short);
+        assert_eq!(long - short, 9 * 19);
+        // 日历按"起始偏移 + 天数"算行数，6 行月份比 5 行高。
+        let cal = content_height(PageKind::Calendar, 0);
+        assert!(cal >= 16 + 30 + 24 + 5 * 28, "日历至少 5 行: {cal}");
+    }
+
+    #[test]
+    fn footer_stays_above_dock() {
+        // Dock 顶边 = h - DOCK_H；页脚线必须严格在上面，否则会被浮层压住。
+        let dock_top = 600 - super::super::desktop_shell::DOCK_H;
+        let base = page_footer_base(600);
+        assert!(base < dock_top, "页脚线 {base} 必须在 Dock 顶边 {dock_top} 之上");
+        assert!(dock_top - base <= 56, "页脚不应离 Dock 太远");
+    }
+
+    #[test]
+    fn files_page_lists_generated_apps() {
+        // AI 生成物是 Hib-OS 里"文件"的主要来源，FILES 页必须能看到这一节。
+        let lines = page_lines(PageKind::Files);
+        assert!(lines.iter().any(|l| l.starts_with("AI APPS")), "缺少 AI APPS 小节");
+        assert!(lines.iter().any(|l| l.starts_with("VFS")), "缺少 VFS 小节");
     }
 
     #[test]

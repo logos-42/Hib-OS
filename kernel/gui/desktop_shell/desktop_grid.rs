@@ -82,7 +82,8 @@ pub fn icons() -> Vec<DesktopIcon> {
         if m.kind != "app" {
             continue;
         }
-        let tag: String = m.name.chars().take(4).collect();
+        // 标签画在方块下方，可用宽度是一整个网格（64px），8 个字符以内不会串行。
+        let tag: String = m.name.chars().take(8).collect();
         icons.push(DesktopIcon::new(&tag, gx, 0));
         gx += 1;
     }
@@ -123,7 +124,8 @@ fn glyph_of(icon: &DesktopIcon) -> Glyph {
         Some(PageKind::Permission) => Glyph::Permission,
         Some(PageKind::Observation) => Glyph::Notification,
         Some(PageKind::Advanced) => Glyph::Advanced,
-        _ => Glyph::Launchpad,
+        // AI 生成的 app 没有固定页面：用通用窗口字形，而不是启动台的点阵。
+        _ => Glyph::App,
     }
 }
 
@@ -159,7 +161,7 @@ pub fn draw(frame: &mut Surface) {
         glyph_of(icon).draw(frame, r.x + 8, r.y + 8, 16, ink);
         // 标签在方块下方居中；超长按 6 字符截断，避免相邻图标串行。
         // 用真实字体度量居中（measure_width 是等宽估算，会和实际渲染差几个像素）。
-        let label: String = icon.label.chars().take(6).collect();
+        let label: String = icon.label.chars().take(8).collect();
         let lw = super::super::font::measure_text(
             &label,
             10.0,
@@ -168,9 +170,12 @@ pub fn draw(frame: &mut Surface) {
         .unwrap_or(label.chars().count() as f32 * 5.5);
         let lx = r.x + ((TILE as f32 - lw) / 2.0).round() as i32;
         let lc = if icon.state == IconState::Normal { 0xFFC7CCE4 } else { 0xFFF2F4FB };
-        // 壁纸可能是亮色，先在右下一像素画深色投影，保证任何底色上都可读。
-        frame.draw_ui_text(lx + 1, r.bottom() + 3, &label, 0xFF0B0B12, r.right() + 18);
-        frame.draw_ui_text(lx, r.bottom() + 2, &label, lc, r.right() + 18);
+        // 壁纸可能是亮色（太阳、天空），白字直接压上去会糊。
+        // 先在四周画一圈近黑描边，再填字：任何底色上都保持可读。
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (1, 1)] {
+            frame.draw_ui_text(lx + dx, r.bottom() + 2 + dy, &label, 0xC0000000, r.x + GRID - 2);
+        }
+        frame.draw_ui_text(lx, r.bottom() + 2, &label, lc, r.x + GRID - 2);
     }
 }
 
@@ -216,6 +221,24 @@ mod tests {
         assert_eq!(hit(r.x + 2, r.y + 2, 960, 600), Some(PageKind::Notes));
         // 点标签区域也能打开（标签在方块下方 14px 内）。
         assert_eq!(hit(r.x + 2, r.y + 40, 960, 600), Some(PageKind::Notes));
+    }
+
+    #[test]
+    fn ai_app_uses_generic_window_glyph() {
+        // AI 生成的 app 没有 PageKind，不能借用启动台的点阵（会和 Dock 的 LPAD 混淆）。
+        let app = DesktopIcon::new("demo", 9, 0);
+        assert_eq!(glyph_of(&app), Glyph::App);
+        let cal = DesktopIcon::with_page("CAL", 0, 0, PageKind::Calendar);
+        assert_eq!(glyph_of(&cal), Glyph::Calendar);
+    }
+
+    #[test]
+    fn label_band_is_inside_hit_area() {
+        // 标签画在方块下方；点标签也必须能打开（否则用户会觉得点了没反应）。
+        let all = icons();
+        let r = icon_rect(0, 960, 600, all.len());
+        let above = hit(r.x + 2, r.bottom() + 1, 960, 600);
+        assert!(above.is_some());
     }
 
     #[test]

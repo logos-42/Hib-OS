@@ -100,6 +100,12 @@ fn notification_center() -> &'static Mutex<NotificationCenter> {
     NOTIFICATION_CENTER.get_or_init(|| Mutex::new(NotificationCenter::new(500)))
 }
 
+/// 最近 n 条通知（最新的在前），供 CHAT 页的活动流读取。
+pub fn recent(n: usize) -> Vec<Notification> {
+    let nc = notification_center().lock().unwrap_or_else(|e| e.into_inner());
+    nc.list().into_iter().rev().take(n).collect()
+}
+
 /// 未读通知数（供 GUI 顶栏 / Dock 徽章读取真实状态）。
 pub fn unread_notifications() -> u64 {
     notification_center().lock().unwrap().unread_count()

@@ -1,4 +1,6 @@
 # 生成的测试产物
+audit.log
+*.bmp
 gui-output.bmp
 gui-output.png
 gui-text.bmp

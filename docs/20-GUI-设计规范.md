@@ -153,7 +153,51 @@
 - 启动台：全屏网格，遮罩压暗桌面。
 - 状态菜单：音量、静音、蓝牙等瞬时开关。
 
-### 3.8 AI 浮层
+#### 3.7.1 桌面图标
+
+顺序与 Dock 完全一致（日历 / 备忘录 / 图书 / 文件 / 对话 / 任务 / 设置），
+AI 生成的 app 追加在右侧：
+
+| 元素 | 规范 |
+|---|---|
+| 方块 | 32×32，圆角 7，常态 `0xFF1E222E` + `0xFF32384A` 描边 |
+| 字形 | 16×16 线性字形，居中（左右各留 8px）；`PageKind → Glyph` 一一对应 |
+| AI app 字形 | `Glyph::App`（带标题栏的窗口），**不复用**启动台点阵 |
+| 标签 | 方块下 2px 居中，9–10px，最多 8 字符 |
+| 标签描边 | 四周 1px 近黑描边，再填浅色字 —— 壁纸可能是亮色（太阳、天空） |
+| 命中区 | 方块 + 下方 14px 标签带，点名字也能打开 |
+| 选中 / 拖拽 | 底色提亮 + `0xFF8B9CF5` 强调色描边 |
+
+一行放不下时按屏幕宽度自动换行，每行单独居中；多行从顶栏下 16px 起排，避免压到 Dock。
+
+### 3.8 全屏页面（Workspace）
+
+打开桌面图标 / Dock 图标后展开的全屏语义页面，版式固定为四段：
+
+```
+┌ 页头 ─────────────────────────────────────────────┐
+│ PAGE TITLE  20px                                   │
+│ tagline 10px muted      ESC desktop  ←/→  ⌘K 9px   │
+│ ──── 强调色 2px（140px 宽）                        │
+├ 内容卡片（圆角 10，高度随内容，最小 120）────────┤
+│ label         value        ← \t 分隔的两列         │
+│ label         value                                │
+│                                                    │
+├ 页脚 ─────────────────────────────────────────────┤
+│ PAGE                                       N rows  │
+└────────────────────────────────────────────────────┘
+```
+
+规则：
+
+1. **卡片高度跟内容走**。固定满高会让只有一两行的页面（设置 / 文件）出现一大片死白，看起来像渲染没跑完。
+2. **标签 / 数值两列用固定 x**（`\t` 分隔，数值列 `card.x + 232`）。正文字体是比例字体，靠空格对齐必然歪。
+3. **页脚必须整条在 Dock 之上**（`h - PAGE_FOOT - DOCK_H`）。Dock 是浮层，压住页脚会像画歪了。
+4. 页面底色 `0xFF14151D`，卡片 `0xFF1B1D27` + `0xFF272B3A` 描边，与桌面拉开一档。
+5. 日历页不走文本行：按固定列宽（36px）逐格绘制真实月历，今天用胶囊底色 + 强调色数字。
+6. 数据全部来自真实内核（agent 进程表 / 权限管理器 / VFS 根目录 / AI 生成物 / docs 目录 / 系统时钟），空数据如实说明（`empty (cold boot)` / `nothing yet`），不放假示例。
+
+### 3.9 AI 浮层
 
 右键桌面空白处唤起，全宽输入条；提交后走 `act ai/...` 或自然语言意图解析，结果以通知或窗口呈现。
 
@@ -276,6 +320,9 @@ update open | close
 | 输入路由 | `kernel/gui/input.rs::dispatch` |
 | 命令面板 | `kernel/gui/palette.rs`（模块名 `command_palette`） |
 | 桌面外壳 | `kernel/gui/desktop_shell/*` |
+| 桌面图标（字形/标签/命中/换行） | `kernel/gui/desktop_shell/desktop_grid.rs` |
+| 线性图标集（含 `Glyph::App`） | `kernel/gui/desktop_shell/glyphs.rs` |
+| 全屏页面版式 | `kernel/gui/workspace.rs`（`draw` / `content_height` / `draw_calendar` / `draw_page_footer`） |
 | 更新中心 | `kernel/gui/update_center.rs` |
 | shell 入口 | `kernel/shell.rs::cmd_update` / `cmd_gui` |
 
@@ -289,6 +336,8 @@ update open | close
 - 桌面外壳（顶栏 + Dock + 启动台 + 状态菜单）
 - 命令面板（`⌘K`）
 - 更新中心（分批状态机 + 按钮 + 指令 + 审计）
+- 桌面图标（矢量字形 + 下方标签 + 描边可读性 + 自动换行）
+- 全屏页面（页头 / 自适应卡片 / 两列对齐 / 页脚 / 真实月历）
 
 **P1（下一步）**
 
@@ -310,6 +359,12 @@ update open | close
 
 1. `cargo check --all-targets --features gui` 通过。
 2. `cargo test --lib gui:: -- --test-threads=1` 全绿。
-3. 像素快照：`HIBOS_SHOT=/tmp/uc.bmp cargo test --lib design_snapshot -- --ignored`，人工检查布局、对齐、对比度。
+3. 像素快照（三种，均默认 `#[ignore]`）：
+   - 更新中心：`HIBOS_SHOT=/tmp/uc.bmp cargo test --lib design_snapshot -- --ignored`
+   - 桌面：`HIBOS_SHOT=/tmp/desk.bmp cargo test --lib desktop_snapshot -- --ignored`
+   - 全屏页面：`HIBOS_PAGE=calendar HIBOS_SHOT=/tmp/pg.bmp cargo test --lib page_snapshot -- --ignored`
+   （`HIBOS_PAGE` 取 `calendar|notes|books|files|conversation|tasks|settings`）
+
+   人工检查版式、对齐、对比度，以及"壁纸是亮色时图标标签是否仍可读"。
 4. 交互回归：点击行 → 按钮推进 → 日志出现 `act system/update ...`；指令通道得到同样状态。
 5. 回滚：任一非初始态执行 `ROLLBACK` 后状态为 `ROLLED BACK`，可再次 `STAGE`。

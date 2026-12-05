@@ -9,6 +9,8 @@ use super::super::surface::Surface;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     Launchpad,
+    /// 通用 app 窗口（AI 生成的 app 没有固定页面，用它区分于启动台的点阵）。
+    App,
     Calendar,
     Notes,
     Books,
@@ -47,6 +49,13 @@ impl Glyph {
                         rect(frame, 2 + gx * 5, 2 + gy * 5, 3, 3);
                     }
                 }
+            }
+            Glyph::App => {
+                // 一个带标题栏的窗口：外框 + 顶部实心条 + 两行内容。
+                frame.draw_rect(fx(2), fy(3), (12 * u) as u32, (11 * u) as u32, color, u as u32);
+                rect(frame, 2, 3, 12, 2);
+                rect(frame, 4, 8, 4, 1);
+                rect(frame, 4, 10, 7, 1);
             }
             Glyph::Calendar => {
                 frame.draw_rect(fx(1), fy(2), (14 * u) as u32, (14 * u) as u32, color, u as u32);
