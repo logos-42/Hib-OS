@@ -56,6 +56,24 @@ impl PageKind {
             PageKind::Trash => "TRASH",
         }
     }
+
+    /// 一句话定位：页头标题下的小字，说明这个页面"是什么、能做什么"。
+    pub fn tagline(self) -> &'static str {
+        match self {
+            PageKind::Conversation => "Plain language in, auditable acts out.",
+            PageKind::Tasks => "Live agent processes and scheduling state.",
+            PageKind::Permission => "Who can act, and on what.",
+            PageKind::Files => "Virtual filesystem view.",
+            PageKind::Observation => "Recent events the system noticed.",
+            PageKind::Settings => "Appearance, dock and top bar.",
+            PageKind::Help => "Keys and commands.",
+            PageKind::Advanced => "Low-level tools for the operator.",
+            PageKind::Calendar => "System clock and the current month.",
+            PageKind::Notes => "Everything you typed into NOTES.",
+            PageKind::Books => "Markdown volumes under docs/.",
+            PageKind::Trash => "Deleted items awaiting a decision.",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

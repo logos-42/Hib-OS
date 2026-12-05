@@ -9,7 +9,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use super::intent::{Intent, PageKind};
-use super::surface::Surface;
+use super::surface::{Rect, Surface};
 use super::text_render;
 
 #[derive(Clone, Debug)]
@@ -69,40 +69,132 @@ impl WorkspaceManager {
     }
 
     /// 把当前全屏页面绘制到帧缓冲（在窗口层之上、外壳之下）。
+    ///
+    /// 版式固定为四段：页头（标题 / 一句话定位 / 快捷键提示）→ 强调线 →
+    /// 内容卡片 → 卡片内的真实数据。卡片的存在让"内容很少"的页面（设置、
+    /// 备忘录）也有明确的视觉边界，不会漂在空画布上。
     pub fn draw(&self, frame: &mut Surface) {
         let Some(page) = self.current() else {
             return;
         };
-        // 页面底色：近黑，避免抢走内容。
-        frame.fill_rect(0, 0, frame.width(), frame.height(), 0xFF161922);
+        let w = frame.width() as i32;
+        let h = frame.height() as i32;
 
-        // 顶部：页面标题 + 强调色细线。
-        let title = page.kind.label_en();
+        // 页面底色：比桌面更深一档，页面展开时"盖住"壁纸而不是透出来。
+        frame.fill_rect(0, 0, frame.width(), frame.height(), PAGE_BG);
+
+        // 1) 页头。
+        text_render::draw_text(frame, PAD_X, 26, page.kind.label_en(), 20.0, text_render::FG, w - PAD_X);
         text_render::draw_text(
             frame,
-            40,
-            30,
-            title,
-            20.0,
-            text_render::FG,
-            frame.width() as i32 - 40,
+            PAD_X,
+            56,
+            page.kind.tagline(),
+            10.0,
+            MUTED,
+            w - PAD_X * 2 - 210,
         );
-        frame.fill_rect(40, 58, 140, 2, text_render::ACCENT);
+        let hint = "ESC desktop    Left/Right page    Cmd+K commands";
+        let hw = text_render::measure(hint, 9.0);
+        text_render::draw_text(frame, w - PAD_X - hw, 56, hint, 9.0, MUTED, w - PAD_X);
+        frame.fill_rect(PAD_X, 74, 140, 2, text_render::ACCENT);
 
-        // 内容区：真实数据行，逐行绘制（行距 16px，适配 5x7 字形）。
+        // 2) 内容卡片。
+        let card = Rect::new(
+            PAD_X,
+            92,
+            (w - PAD_X * 2).max(200) as u32,
+            (h - 92 - 72).max(120) as u32,
+        );
+        frame.fill_round_rect(card, 10, CARD_BG);
+        frame.draw_rect(card.x, card.y, card.w, card.h, CARD_LINE, 1);
+
+        // 3) 内容。
+        if page.kind == PageKind::Calendar {
+            draw_calendar(frame, card);
+            return;
+        }
         let lines = page_lines(page.kind);
-        let mut y = 76;
+        let left = card.x + 20;
+        let max_y = card.bottom() - 12;
+        let mut y = card.y + 18;
         for line in lines {
-            text_render::draw_text(
-                frame,
-                40,
-                y,
-                &line,
-                12.0,
-                0xFFB9BCC4,
-                frame.width() as i32 - 40,
-            );
+            if y + 14 > max_y {
+                break;
+            }
+            if !line.is_empty() {
+                text_render::draw_text(frame, left, y, &line, 12.0, BODY, card.right() - 12);
+            }
             y += 19;
+        }
+    }
+}
+
+/// 当月网格元数据：(当月 1 号是周几, 当月天数, 今天)。
+fn month_layout() -> (u32, u32, u32) {
+    let (y, m, d, _) = today();
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|v| v.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let first_weekday = ((days - (d as i64 - 1) + 4).rem_euclid(7)) as u32;
+    (first_weekday, days_in_month(y, m), d)
+}
+
+/// 日历：按固定列宽排版的真实月历。
+///
+/// 不能用"空格对齐的文本行"——正文字体是比例字体，`1` 和 `MO` 宽度不同，
+/// 空格撑出来的列会歪。这里每个日期都画在 `col_w` 的固定列中心上。
+fn draw_calendar(frame: &mut Surface, card: Rect) {
+    let (y, m, d, _) = today();
+    let (first_weekday, dim, _) = month_layout();
+    let x0 = card.x + 20;
+    let y0 = card.y + 16;
+    let col_w = 36;
+    let box_w = 26;
+
+    let title = format!("{} {}", MONTHS[(m - 1) as usize], y);
+    text_render::draw_text(frame, x0, y0, &title, 14.0, text_render::FG, card.right() - 12);
+    let stamp = format!("TODAY  {:04}-{:02}-{:02}", y, m, d);
+    let sw = text_render::measure(&stamp, 9.0);
+    text_render::draw_text(frame, card.right() - 20 - sw, y0 + 4, &stamp, 9.0, MUTED, card.right() - 12);
+
+    // 星期表头：与日期共用同一组列中心。
+    let names = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+    let hy = y0 + 30;
+    for (i, n) in names.iter().enumerate() {
+        let cx = x0 + i as i32 * col_w + box_w / 2;
+        let nw = text_render::measure(n, 9.0);
+        text_render::draw_text(frame, cx - nw / 2, hy, n, 9.0, MUTED, card.right() - 12);
+    }
+    frame.fill_rect(x0, hy + 16, (col_w * 7) as u32, 1, CARD_LINE);
+
+    // 日期格。
+    let mut cell = first_weekday as i32;
+    let mut row = 0;
+    for day in 1..=dim {
+        let cx = x0 + cell * col_w + box_w / 2;
+        let cy = hy + 24 + row * 28;
+        let is_today = day == d;
+        if is_today {
+            frame.fill_round_rect(Rect::new(cx - box_w / 2, cy - 4, box_w as u32, 20), 7, TODAY_BG);
+        }
+        let label = format!("{}", day);
+        let tw = text_render::measure(&label, 11.0);
+        text_render::draw_text(
+            frame,
+            cx - tw / 2,
+            cy,
+            &label,
+            11.0,
+            if is_today { text_render::ACCENT } else { BODY },
+            card.right() - 8,
+        );
+        cell += 1;
+        if cell == 7 {
+            cell = 0;
+            row += 1;
         }
     }
 }
@@ -181,7 +273,14 @@ fn page_lines(kind: PageKind) -> Vec<String> {
             "Advanced tools live here, not on the main screen.".to_string(),
             "Press Cmd+K for the command palette.".to_string(),
         ],
-        PageKind::Calendar => calendar_lines(),
+        PageKind::Calendar => {
+            let (fw, dim, d) = month_layout();
+            vec![
+                format!("first weekday  {}", fw),
+                format!("days           {}", dim),
+                format!("today          {}", d),
+            ]
+        }
         PageKind::Notes => {
             let notes = super::desktop_shell::notes_store::list();
             let mut lines = vec![format!("NOTES  {}", notes.len()), String::new()];
@@ -260,6 +359,15 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
     (year as i32, m as u32, d as u32)
 }
 
+/// 页面留白与配色（全屏页面统一使用，保证 7 个页面版式一致）。
+const PAD_X: i32 = 40;
+const PAGE_BG: u32 = 0xFF14151D;
+const CARD_BG: u32 = 0xFF1B1D27;
+const CARD_LINE: u32 = 0xFF272B3A;
+const MUTED: u32 = 0xFF8A90A6;
+const BODY: u32 = 0xFFB9BCC4;
+const TODAY_BG: u32 = 0xFF2A3350;
+
 const MONTHS: [&str; 12] = [
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
     "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
@@ -285,47 +393,6 @@ fn days_in_month(y: i32, m: u32) -> u32 {
         2 => 28,
         _ => 30,
     }
-}
-
-/// 日历页面：真实系统日期 + 当月网格（`*` 标记今天）。
-fn calendar_lines() -> Vec<String> {
-    let (y, m, d, _) = today();
-    let first = (d - 1) as i64;
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|v| v.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let first_weekday = ((days - first + 4).rem_euclid(7)) as u32;
-
-    let mut lines = vec![
-        format!("{} {}", MONTHS[(m - 1) as usize], y),
-        format!("TODAY  {:04}-{:02}-{:02}", y, m, d),
-        String::new(),
-        " SU MO TU WE TH FR SA".to_string(),
-    ];
-
-    let mut row = " ".repeat(3 * first_weekday as usize);
-    let mut col = first_weekday;
-    for day in 1..=days_in_month(y, m) {
-        if day == d {
-            row.push_str(&format!("{:>2}*", day));
-        } else {
-            row.push_str(&format!("{:>2} ", day));
-        }
-        col += 1;
-        if col == 7 {
-            lines.push(row.clone());
-            row.clear();
-            col = 0;
-        }
-    }
-    if !row.trim().is_empty() {
-        lines.push(row);
-    }
-    lines.push(String::new());
-    lines.push("* = today".to_string());
-    lines
 }
 
 impl Default for WorkspaceManager {
@@ -422,11 +489,26 @@ mod tests {
     }
 
     #[test]
-    fn calendar_marks_today_and_month() {
-        let lines = calendar_lines();
-        assert!(lines.iter().any(|l| l.starts_with("TODAY")));
-        assert!(lines.iter().any(|l| l.contains('*')), "今天应有 * 标记");
-        assert!(lines.len() > 6, "应包含当月网格");
+    fn calendar_grid_is_consistent() {
+        let (first_weekday, dim, today_day) = month_layout();
+        assert!(first_weekday < 7, "1 号的星期必须在 0..7");
+        assert!((28..=31).contains(&dim), "当月天数异常: {dim}");
+        assert!(today_day >= 1 && today_day <= dim, "今天必须落在当月");
+        // 网格必须能完整容纳：起始偏移 + 天数 = 需要的格子数。
+        let cells = first_weekday + dim;
+        assert!(cells <= 37, "网格行数超过 6 行");
+    }
+
+    #[test]
+    fn page_draws_card_and_header() {
+        let mut mgr = WorkspaceManager::new();
+        mgr.open(PageKind::Calendar, 960, 600);
+        let mut s = Surface::new(960, 600);
+        mgr.draw(&mut s);
+        // 页面底色。
+        assert_eq!(s.get(4, 300), Some(PAGE_BG));
+        // 内容卡片底色（卡片内部左侧留白处）。
+        assert_eq!(s.get(PAD_X + 4, 96), Some(CARD_BG));
     }
 
     #[test]
@@ -435,6 +517,6 @@ mod tests {
         mgr.open(PageKind::Help, 400, 300);
         let mut s = Surface::new(400, 300);
         mgr.draw(&mut s);
-        assert_eq!(s.get(5, 5), Some(0xFF161922));
+        assert_eq!(s.get(5, 5), Some(PAGE_BG));
     }
 }
