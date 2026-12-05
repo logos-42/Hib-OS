@@ -243,6 +243,13 @@ mod tests {
                 ch, idx, m.advance_width, m.width, m.height, bmp.len(), m.xmin, m.ymin
             );
         }
+        // 直接渲染一行，导出像素，检查是否有"重影/加粗"
+        let mut surf = Surface::filled(260, 40, 0xFF11_111B);
+        draw_text(&mut surf, 4, 4, "host fiber fallback", 10.0, 0xFFCD_D6F4, FontFamily::YaHei, 250);
+        let path = std::env::var("HIBOS_SHOT").unwrap_or_else(|_| "glyph-probe.bmp".into());
+        super::super::bmp::save(&surf, &path).unwrap();
+        println!("saved {}", path);
+
         // 同一字符连续两次栅格化是否一致
         let (a, ab) = f.rasterize('o', 10.0);
         let (b, bb) = f.rasterize('o', 10.0);
