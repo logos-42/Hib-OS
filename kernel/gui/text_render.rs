@@ -108,6 +108,14 @@ pub fn draw_text(s: &mut Surface, x: i32, y: i32, text: &str, px: f32, color: u3
     s.draw_ui_text(x, y, text, color, max_x)
 }
 
+/// 用当前字族测量一行文本的像素宽度（与 `draw_text` 使用同一套 advance/kern）。
+pub fn measure(text: &str, px: f32) -> i32 {
+    if let Some(w) = font::measure_text(text, px, current_family()) {
+        return w.round() as i32;
+    }
+    (text.chars().count() as f32 * px * 0.55) as i32
+}
+
 /// 当前正文字号下，给定宽度可容纳多少列。
 pub fn body_cols(width: u32) -> usize {
     let usable = width.saturating_sub((PAD * 2) as u32) as i32;

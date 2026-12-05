@@ -145,6 +145,10 @@ pub fn dispatch(comp: &mut Compositor, ev: &Event) -> Vec<Effect> {
             return effects;
         }
     }
+    // 更新中心：点击自己的客户端、或自己持有焦点时消费事件（按钮/键盘推进批次）。
+    if let Some(effects) = super::update_center::intercept(comp, ev) {
+        return effects;
+    }
     // 优先级 1：工作区 / 意图路由（Esc 回桌面、⌘K 高级工具、⌘Tab 切页、快捷键）。
     if let Some(effects) = dispatch_intent_first(comp, ev) {
         return effects;

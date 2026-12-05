@@ -171,23 +171,25 @@ pub fn draw_text(
         .unwrap_or(px * 0.8);
     let baseline = y + ascent.ceil() as i32;
 
-    let mut cx = x;
+    // 亚像素累加：直接截断 advance 会在 10px 左右的小字号下每字符少 0.5px，
+    // 长串会越写越挤（字形互相压叠）。这里保留小数，只在落笔时取整。
+    let mut cx = x as f32;
     let mut prev: Option<char> = None;
     for ch in text.chars() {
         if ch == '\n' {
             break;
         }
         let (metrics, bitmap) = font.rasterize(ch, px);
-        if cx + metrics.advance_width as i32 > max_x {
+        if cx + metrics.advance_width > max_x as f32 {
             break;
         }
         // 字距微调：相邻字符按字体 kern 值靠拢，保持行内均匀。
         if let Some(p) = prev {
             if let Some(kern) = font.horizontal_kern(p, ch, px) {
-                cx += kern.round() as i32;
+                cx += kern;
             }
         }
-        let left = cx + metrics.xmin;
+        let left = cx.round() as i32 + metrics.xmin;
         let top = baseline + metrics.ymin;
         for row in 0..metrics.height {
             for col in 0..metrics.width {
@@ -199,7 +201,7 @@ pub fn draw_text(
                 s.blend(left + col as i32, top + row as i32, src);
             }
         }
-        cx += metrics.advance_width as i32;
+        cx += metrics.advance_width;
         prev = Some(ch);
     }
     true
@@ -227,6 +229,44 @@ pub fn measure_text(text: &str, px: f32, family: FontFamily) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn probe_glyphs() {
+        let fonts = fonts().lock().unwrap();
+        let f = fonts[slot_index(FontFamily::YaHei)].font.as_ref().unwrap();
+        for ch in "host fiber fallback".chars() {
+            let idx = f.lookup_glyph_index(ch);
+            let (m, bmp) = f.rasterize(ch, 10.0);
+            println!(
+                "{:?} idx={} adv={:.2} w={} h={} len={} xmin={} ymin={}",
+                ch, idx, m.advance_width, m.width, m.height, bmp.len(), m.xmin, m.ymin
+            );
+        }
+        // 同一字符连续两次栅格化是否一致
+        let (a, ab) = f.rasterize('o', 10.0);
+        let (b, bb) = f.rasterize('o', 10.0);
+        println!("repeat o: {:?}=={:?} bmp_eq={}", a.width, b.width, ab == bb);
+        let (c, cb) = f.rasterize('O', 10.0);
+        println!("O: w={} h={} eq_o={}", c.width, c.height, cb == ab);
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_metrics() {
+        let fonts = fonts().lock().unwrap();
+        let f = fonts[slot_index(FontFamily::YaHei)].font.as_ref().unwrap();
+        for ch in "batches".chars() {
+            let (m, _) = f.rasterize(ch, 10.0);
+            println!(
+                "{} adv={:.3} xmin={} w={} ymin={} h={}",
+                ch, m.advance_width, m.xmin, m.width, m.ymin, m.height
+            );
+        }
+        println!("kern b-a {:?}", f.horizontal_kern('b', 'a', 10.0));
+        println!("measure {:?}", measure_text("batches", 10.0, FontFamily::YaHei));
+        println!("line {:?}", f.horizontal_line_metrics(10.0));
+    }
 
     #[test]
     fn font_families_have_candidates() {

@@ -35,6 +35,7 @@ pub mod shell;
 pub mod system_monitor;
 pub mod task_workspace;
 pub mod terminal;
+pub mod update_center;
 pub mod text_render;
 pub mod theme;
 pub mod settings;
@@ -857,7 +858,24 @@ pub fn status() -> String {
     ensure_demo();
     let mut d = desktop().lock().unwrap();
     let _ = d.compose();
-    d.status()
+    let mut s = d.status();
+    s.push_str(&format!("\n  update: {}", update_center::status()));
+    s
+}
+
+/// 在全局桌面上打开更新中心窗口（`update open` / 命令板入口）。
+pub fn open_update_center() -> u64 {
+    ensure_demo();
+    let mut d = desktop().lock().unwrap();
+    update_center::open(&mut d)
+}
+
+/// 关闭更新中心窗口（计划与日志保留）。
+pub fn close_update_center() -> bool {
+    let mut d = desktop().lock().unwrap();
+    let had = update_center::is_open();
+    update_center::close(&mut d);
+    had
 }
 
 /// 导出文本行到 BMP（无窗口，纯像素验证）。

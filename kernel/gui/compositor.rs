@@ -266,6 +266,8 @@ impl Compositor {
                 app.paint(&mut w.client);
             }
         }
+        // 更新中心窗口：分批计划 + 审计日志（与窗口共用同一份像素）。
+        super::update_center::paint(&mut self.windows);
         for idx in order {
             let is_focused = focused == Some(self.windows[idx].id);
             self.windows[idx].render(&mut frame, is_focused);

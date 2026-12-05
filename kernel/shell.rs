@@ -198,6 +198,7 @@ pub const COMMANDS: &[&str] = &[
     "stats",
     "desktop",
     "gui",
+    "update",
     "pwd",
     "ls",
     "cd",
@@ -665,6 +666,10 @@ impl Shell {
             }
             "gui" => {
                 self.cmd_gui(&parts);
+                true
+            }
+            "update" => {
+                self.cmd_update(&parts);
                 true
             }
             "pwd" => {
@@ -1317,11 +1322,42 @@ impl Shell {
     // 命令实现：真 GUI
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // 命令实现：更新中心（分批、细粒度、可回滚）
+    // ------------------------------------------------------------------
+
+    /// `update ...` / `gui update ...` 共用同一条实现。
+    fn cmd_update(&mut self, parts: &[&str]) {
+        let sub = parts
+            .get(1)
+            .copied()
+            .unwrap_or("status")
+            .to_ascii_lowercase();
+        match sub.as_str() {
+            "open" | "gui" | "window" => {
+                let id = gui::open_update_center();
+                sh_println!("更新中心已打开 win#{}", id);
+                sh_println!("{}", gui::update_center::status());
+            }
+            "close" => {
+                if gui::close_update_center() {
+                    sh_println!("更新中心已关闭（计划与审计日志保留）");
+                } else {
+                    sh_println!("更新中心当前未打开");
+                }
+            }
+            _ => sh_println!("{}", gui::update_center::command(&parts[1..])),
+        }
+    }
+
     fn cmd_gui(&mut self, parts: &[&str]) {
         let sub = parts.get(1).copied().unwrap_or("desktop");
         let rest = parts.get(2..).map(|p| p.join(" ")).unwrap_or_default();
         gui::ensure_demo();
         match sub {
+            "update" => {
+                self.cmd_update(&parts[1..]);
+            }
             "status" | "info" => {
                 sh_println!("{}", gui::status());
             }
@@ -1455,7 +1491,7 @@ impl Shell {
                 }
             }
             _ => sh_println!(
-                "用法: gui [desktop|shot [路径]|run|open <标题>|close <id>|focus <id>|move <id> <x> <y>|click <x> <y>|key <文本>|text <文本>]"
+                "用法: gui [desktop|shot [路径]|run|open <标题>|close <id>|focus <id>|move <id> <x> <y>|click <x> <y>|key <文本>|text <文本>|update ...]"
             ),
         }
     }

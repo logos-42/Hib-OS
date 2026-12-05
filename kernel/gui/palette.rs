@@ -49,6 +49,14 @@ pub enum Action {
     MaximizeFocused,
     /// 把一条命令交给内核执行（走 `Effect::Command`）。
     Run(&'static str),
+    /// 打开更新中心（分批更新的 GUI 入口）。
+    OpenUpdateCenter,
+    /// 推进更新计划的下一批。
+    UpdateNext,
+    /// 切换自动更新模式。
+    UpdateAuto,
+    /// 触发一次本地启发式 AI 审查。
+    UpdateAi,
 }
 
 /// 命令板条目（动态生成：窗口列表会变）。
@@ -189,6 +197,21 @@ pub fn catalog(windows: &[Window]) -> Vec<Item> {
             title: title.into(),
             hint: hint.into(),
             action: Action::Run(cmd),
+        });
+    }
+
+    // 更新中心：分批更新的 GUI 入口 + 三条指令式动作。
+    for (title, hint, action) in [
+        ("Update Center: open batches", "update open", Action::OpenUpdateCenter),
+        ("Update: advance next batch", "update next", Action::UpdateNext),
+        ("Update: toggle auto mode", "update auto", Action::UpdateAuto),
+        ("Update: AI review plan", "update ai", Action::UpdateAi),
+    ] {
+        items.push(Item {
+            group: "UPDATE",
+            title: title.into(),
+            hint: hint.into(),
+            action,
         });
     }
 
@@ -546,6 +569,17 @@ fn execute(comp: &mut Compositor, p: &mut Palette, item: Item) -> Vec<Effect> {
                 line: cmd.to_string(),
             });
             format!("run: {}", cmd)
+        }
+        Action::OpenUpdateCenter => {
+            let id = super::update_center::open(comp);
+            effects.push(Effect::Focused(Some(id)));
+            format!("update center -> win#{}", id)
+        }
+        Action::UpdateNext => super::update_center::command(&["next"]),
+        Action::UpdateAuto => super::update_center::command(&["auto"]),
+        Action::UpdateAi => {
+            let note = super::update_center::command(&["ai"]);
+            note.lines().next().unwrap_or("ai review").to_string()
         }
     };
     p.executed += 1;
