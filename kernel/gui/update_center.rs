@@ -1301,20 +1301,6 @@ mod tests {
         println!("client   {} bytes -> {}", cn, client_path);
     }
 
-    /// 字体诊断：单次 draw_text 是否被重复栅格化。
-    #[test]
-    #[ignore]
-    fn font_probe() {
-        let mut s = Surface::filled(420, 90, pal::BASE);
-        txt(&mut s, 4, 4, "batches 10.0", 10.0, pal::TEXT, 410);
-        txt(&mut s, 4, 24, "batches 10.5", 10.5, pal::TEXT, 410);
-        txt(&mut s, 4, 44, "batches 9.5", 9.5, pal::TEXT, 410);
-        txt(&mut s, 4, 64, "batches 13.0", 13.0, pal::TEXT, 410);
-        let p = std::env::var("HIBOS_SHOT").unwrap_or_else(|_| "font-probe.bmp".into());
-        super::super::bmp::save(&s, &p).unwrap();
-        println!("{}", p);
-    }
-
     #[test]
     fn closing_window_clears_state_on_next_paint() {
         fresh();

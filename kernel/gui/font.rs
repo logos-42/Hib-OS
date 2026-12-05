@@ -190,7 +190,10 @@ pub fn draw_text(
             }
         }
         let left = cx.round() as i32 + metrics.xmin;
-        let top = baseline + metrics.ymin;
+        // fontdue 的 ymin 是"位图底边相对基线的偏移，向上为正"，位图原点在左上角，
+        // 所以顶边 = 基线 - ymin - 高度。写成 baseline + ymin 会让不同 ymin 的字形
+        // 上下错位（x 高度字母比升部字母高 2~3px），小字号下看起来像串字。
+        let top = baseline - metrics.ymin - metrics.height as i32;
         for row in 0..metrics.height {
             for col in 0..metrics.width {
                 let cov = bitmap[row * metrics.width + col];
@@ -230,49 +233,47 @@ pub fn measure_text(text: &str, px: f32, family: FontFamily) -> Option<f32> {
 mod tests {
     use super::*;
 
+    /// 回归：同一行里升部字母（h/l/b）与 x 高度字母（o/a/e）必须共享基线。
+    ///
+    /// 历史 bug：位图顶边曾写成 `baseline + ymin`，导致 x 高度字母整体上浮
+    /// 2~3px，小字号下读起来像换成了大写字母（"host" → "hOSt"）。
     #[test]
-    #[ignore]
-    fn probe_glyphs() {
-        let fonts = fonts().lock().unwrap();
-        let f = fonts[slot_index(FontFamily::YaHei)].font.as_ref().unwrap();
-        for ch in "host fiber fallback".chars() {
-            let idx = f.lookup_glyph_index(ch);
-            let (m, bmp) = f.rasterize(ch, 10.0);
-            println!(
-                "{:?} idx={} adv={:.2} w={} h={} len={} xmin={} ymin={}",
-                ch, idx, m.advance_width, m.width, m.height, bmp.len(), m.xmin, m.ymin
-            );
+    fn glyphs_share_one_baseline() {
+        if !font_available(FontFamily::YaHei) {
+            return;
         }
-        // 直接渲染一行，导出像素，检查是否有"重影/加粗"
-        let mut surf = Surface::filled(260, 40, 0xFF11_111B);
-        draw_text(&mut surf, 4, 4, "host fiber fallback", 10.0, 0xFFCD_D6F4, FontFamily::YaHei, 250);
-        let path = std::env::var("HIBOS_SHOT").unwrap_or_else(|_| "glyph-probe.bmp".into());
-        super::super::bmp::save(&surf, &path).unwrap();
-        println!("saved {}", path);
-
-        // 同一字符连续两次栅格化是否一致
-        let (a, ab) = f.rasterize('o', 10.0);
-        let (b, bb) = f.rasterize('o', 10.0);
-        println!("repeat o: {:?}=={:?} bmp_eq={}", a.width, b.width, ab == bb);
-        let (c, cb) = f.rasterize('O', 10.0);
-        println!("O: w={} h={} eq_o={}", c.width, c.height, cb == ab);
+        let mut s = Surface::filled(120, 30, 0xFF00_0000);
+        draw_text(&mut s, 2, 2, "hl", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
+        let asc = ink_top(&s);
+        let mut t = Surface::filled(120, 30, 0xFF00_0000);
+        draw_text(&mut t, 2, 2, "oo", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
+        let xh = ink_top(&t);
+        // 升部字母的墨迹顶边必须比 x 高度字母更高（更小的 y），差值 2~4px。
+        let diff = xh - asc;
+        assert!(
+            (1..=4).contains(&diff),
+            "升部与 x 高度顶边差 {diff}px，说明基线错位（期望 1~4px）"
+        );
+        // 底边对齐：两者都落在同一基线附近，误差不超过 2px。
+        let mut s2 = Surface::filled(120, 30, 0xFF00_0000);
+        draw_text(&mut s2, 2, 2, "hl", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
+        let mut t2 = Surface::filled(120, 30, 0xFF00_0000);
+        draw_text(&mut t2, 2, 2, "oo", 10.0, 0xFFFF_FFFF, FontFamily::YaHei, 118);
+        let d = ink_bottom(&s2) as i32 - ink_bottom(&t2) as i32;
+        assert!(d.abs() <= 2, "底边差 {d}px，基线未对齐");
     }
 
-    #[test]
-    #[ignore]
-    fn probe_metrics() {
-        let fonts = fonts().lock().unwrap();
-        let f = fonts[slot_index(FontFamily::YaHei)].font.as_ref().unwrap();
-        for ch in "batches".chars() {
-            let (m, _) = f.rasterize(ch, 10.0);
-            println!(
-                "{} adv={:.3} xmin={} w={} ymin={} h={}",
-                ch, m.advance_width, m.xmin, m.width, m.ymin, m.height
-            );
-        }
-        println!("kern b-a {:?}", f.horizontal_kern('b', 'a', 10.0));
-        println!("measure {:?}", measure_text("batches", 10.0, FontFamily::YaHei));
-        println!("line {:?}", f.horizontal_line_metrics(10.0));
+    fn ink_top(s: &Surface) -> i32 {
+        (0..s.height() as i32)
+            .find(|&y| (0..s.width() as i32).any(|x| s.get(x, y).map_or(false, |p| p != 0)))
+            .unwrap_or(i32::MAX)
+    }
+
+    fn ink_bottom(s: &Surface) -> u32 {
+        (0..s.height() as u32)
+            .rev()
+            .find(|&y| (0..s.width() as i32).any(|x| s.get(x, y as i32).map_or(false, |p| p != 0)))
+            .unwrap_or(0)
     }
 
     #[test]
