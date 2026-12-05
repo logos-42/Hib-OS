@@ -18,6 +18,7 @@ use std::sync::{Mutex, OnceLock};
 
 use super::compositor::Compositor;
 use super::input::{Effect, Event, Key, MouseButton};
+use super::text_render;
 use super::surface::{argb, palette as pal, Rect, Surface};
 use super::window::Window;
 
@@ -33,6 +34,11 @@ pub const TOPBAR_H: i32 = super::desktop_shell::TOPBAR_H;
 const HEADER_H: i32 = 38;
 const FOOTER_H: i32 = 20;
 const PAD: i32 = 10;
+/// 命令行字号：查询行最大，标题次之，hint / 页脚最小。
+const QUERY_PX: f32 = 17.0;
+const TITLE_PX: f32 = 12.0;
+const HINT_PX: f32 = 10.0;
+const FOOT_PX: f32 = 9.0;
 
 /// 一个命令板条目最终要执行的动作。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -351,23 +357,18 @@ pub fn render(dst: &mut Surface, windows: &[Window]) {
     // 顶部强调线：告诉用户"这是命令模式，不是普通窗口"。
     dst.fill_rect(panel.x + 10, panel.y, panel.w.saturating_sub(20), 2, pal::MAUVE);
 
-    // 3) 输入行。
-    let qy = panel.y + 12;
-    dst.draw_text(panel.x + PAD, qy, ">", pal::MAUVE, 2);
-    let text_x = panel.x + PAD + 16;
-    let shown = if query.is_empty() { "type a command…" } else { &query };
+    // 3) 输入行：真实字体（比例字形），这样输入小写就显示小写。
+    let qy = vcenter(panel.y + 4, HEADER_H - 10, QUERY_PX);
+    let mut text_x = panel.x + PAD;
+    text_x = text_render::draw_text(dst, text_x, qy, ">", QUERY_PX, pal::MAUVE, panel_width(pw) as i32) + 6;
+    let panel_right = panel.x + panel.w as i32 - PAD;
+    let shown = if query.is_empty() { "type a command..." } else { &query };
     let color = if query.is_empty() { pal::OVERLAY0 } else { pal::TEXT };
-    let end = dst.draw_text_clipped(
-        text_x,
-        qy,
-        shown,
-        color,
-        2,
-        panel.x + panel.w as i32 - PAD,
-    );
+    let end = text_render::draw_text(dst, text_x, qy, shown, QUERY_PX, color, panel_right);
     if !query.is_empty() {
-        // 光标：2px 竖条，静态（点阵字体没有真实 blink，避免每帧抖动）。
-        dst.fill_rect(end + 1, qy, 2, 14, pal::MAUVE);
+        // 光标：2px 竖条，静态（避免每帧抖动）。
+        let caret_top = qy + (QUERY_PX * 0.32) as i32;
+        dst.fill_rect(end + 2, caret_top, 2, QUERY_PX as u32, pal::MAUVE);
     }
 
     // 4) 结果行。
@@ -379,49 +380,73 @@ pub fn render(dst: &mut Surface, windows: &[Window]) {
             dst.fill_round_rect(r, 5, pal::SURFACE0);
             dst.fill_rect(r.x, r.y + 4, 2, r.h.saturating_sub(8), pal::MAUVE);
         }
-        let ty = r.y + (ROW_H - 2 - 7) / 2;
-        dst.draw_text_clipped(
+        // 标题与 hint 各占一列，标题优先（hint 右对齐，不挤压标题）。
+        let hint_w = text_render::measure(&item.hint, HINT_PX);
+        let title_max = r.x + r.w as i32 - hint_w - 26;
+        text_render::draw_text(
+            dst,
             r.x + 10,
-            ty,
+            vcenter(r.y, r.h as i32, TITLE_PX),
             &item.title,
+            TITLE_PX,
             if i == sel { pal::TEXT } else { pal::SUBTEXT0 },
-            1,
-            r.x + r.w as i32 - 90,
+            title_max,
         );
-        // 右侧提示（快捷键 / 通道名）。
-        let hint_w = Surface::text_width(&item.hint, 1) as i32;
-        dst.draw_text(
+        text_render::draw_text(
+            dst,
             r.x + r.w as i32 - hint_w - 8,
-            ty,
+            vcenter(r.y, r.h as i32, HINT_PX),
             &item.hint,
+            HINT_PX,
             if i == sel { pal::MAUVE } else { pal::OVERLAY0 },
-            1,
+            r.x + r.w as i32 - 6,
         );
     }
     if items.is_empty() {
         let r = row_rect(panel, 0);
-        dst.draw_text(r.x + 10, r.y + 8, "no matching command", pal::OVERLAY0, 1);
+        text_render::draw_text(
+            dst,
+            r.x + 10,
+            vcenter(r.y, r.h as i32, TITLE_PX),
+            "no matching command",
+            TITLE_PX,
+            pal::OVERLAY0,
+            r.x + r.w as i32 - 10,
+        );
     }
 
     // 5) 底部提示。
-    let fy = panel.y + panel.h as i32 - FOOTER_H + 4;
+    let fy = panel.y + panel.h as i32 - FOOTER_H + 5;
     dst.fill_rect(panel.x + 1, fy - 4, panel.w - 2, 1, pal::SURFACE0);
-    dst.draw_text(
+    text_render::draw_text(
+        dst,
         panel.x + PAD,
         fy,
-        "↑↓ select   ENTER run   ESC close",
+        "up/down select    ENTER run    ESC close",
+        FOOT_PX,
         pal::OVERLAY0,
-        1,
+        panel_right,
     );
     let brand = "HIB COMMAND";
-    let bw = Surface::text_width(brand, 1) as i32;
-    dst.draw_text(
+    let bw = text_render::measure(brand, FOOT_PX);
+    text_render::draw_text(
+        dst,
         panel.x + panel.w as i32 - bw - PAD,
         fy,
         brand,
+        FOOT_PX,
         pal::MAUVE,
-        1,
+        panel.x + panel.w as i32 - 2,
     );
+}
+
+/// 把一行 `px` 字号的文字垂直居中在 `(top, h)` 的行内。
+///
+/// 实测（Arial Unicode，`Hgjy`）：墨迹顶边在 `y + 0.34*px`，墨迹高约 `px`。
+/// 所以落笔点 = 行中线 - 墨迹半高 - 墨迹顶偏 = `top + h/2 - 0.84*px`。
+/// 之前用 `(h - 0.86px)/2` 忽略顶偏，大字号（17px 查询行）会整体下沉溢出。
+fn vcenter(top: i32, h: i32, px: f32) -> i32 {
+    top + (h as f32 / 2.0 - px * 0.84).round() as i32
 }
 
 // ============================================================================
@@ -609,6 +634,27 @@ mod tests {
         p.selected = 0;
         drop(p);
         c
+    }
+
+    /// 命令面板设计快照（默认忽略）。用法：
+    /// `HIBOS_SHOT=/tmp/pal.bmp HIBOS_QUERY=upd cargo test --lib palette_snapshot -- --ignored`
+    #[test]
+    #[ignore]
+    fn palette_snapshot() {
+        let mut c = fresh();
+        let query = std::env::var("HIBOS_QUERY").unwrap_or_default();
+        {
+            let mut p = palette().lock().unwrap();
+            p.open();
+            p.query = query;
+            p.selected = 1;
+        }
+        let mut frame = c.compose().clone();
+        palette().lock().unwrap().close();
+        frame.draw_ui_text(12, 12, "palette snapshot", pal::TEXT, 200);
+        let path = std::env::var("HIBOS_SHOT").unwrap_or_else(|_| "palette.bmp".into());
+        let n = crate::gui::bmp::save(&frame, &path).unwrap();
+        println!("palette {} bytes -> {}", n, path);
     }
 
     #[test]
